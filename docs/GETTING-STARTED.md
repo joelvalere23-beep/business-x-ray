@@ -1,24 +1,40 @@
 # Guía de inicio
 
-## Estado actual
-La carpeta contiene la estructura y el plan inicial de BUSINESS X-RAY. La aplicación todavía no está implementada; primero se definirá el piloto y se construirá un prototipo navegable.
+## Requisitos
+- Node.js LTS
+- npm
 
-## Antes de desarrollar
-1. Lee `README.md`, `MASTER-PLAN.md` y los documentos de `docs/`.
-2. Decide el sector y los países piloto, los problemas prioritarios y las fuentes de datos.
-3. Confirma idiomas, presupuesto y si el piloto requiere cuenta e historial.
-4. Define el stack técnico a partir del flujo validado.
+## Instalar y arrancar
+Desde la raíz del repositorio:
 
-## Cuando exista configuración local
-- Usa Node.js LTS y npm si se confirma el stack web previsto.
-- Copia `.env.example` a `.env` y añade solo credenciales de desarrollo necesarias.
-- Nunca incluyas secretos ni datos reales de empresas en el repositorio.
+```bash
+npm install
+npm run dev
+```
+
+Vite muestra la dirección local, normalmente `http://localhost:5173`.
+
+## Compilar y previsualizar
+
+```bash
+npm run build
+npm run preview
+```
+
+## Estado funcional actual
+- La interfaz y los menús funcionan en escritorio y móvil.
+- El análisis por URL/nombre y el cuestionario del negocio propio producen informes demostrativos.
+- El informe permite abrir detalles ilustrativos, marcar prioridades como hechas y descargar un JSON.
+- Se puede cambiar el idioma de la interfaz entre español e inglés.
+- Los datos viven solo en el estado de la sesión del navegador y no se envían a servicios externos.
+- La búsqueda real, lectura de sitios, IA, cuentas, persistencia, pagos e integraciones todavía no están conectados.
 
 ## Estructura
-- `apps/web`: interfaz y rutas.
-- `packages/shared`: contratos, validaciones y lógica común.
-- `ai-engine`: análisis asistido y explicable.
-- `database`: esquema y migraciones.
-- `integrations`: conectores externos.
-- `docs`: especificaciones y guías.
-- `public`: recursos estáticos.
+- `apps/web`: aplicación React + TypeScript + Vite.
+- `packages/shared`: contratos, validaciones y lógica común (pendiente de implementar).
+- `ai-engine`: análisis asistido y explicable (pendiente de implementar).
+- `database`: esquema y migraciones (pendiente de implementar).
+- `integrations`: conectores externos (pendientes de implementar).
+- `docs`: especificaciones, decisiones y guías.
+
+No añadas credenciales ni datos empresariales reales al repositorio.

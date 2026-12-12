@@ -132,4 +132,6 @@ Suscripción como dirección elegida. Propuesta para validar: plan gratuito con 
 
 ## Próximo hito
 
-Crear el prototipo navegable del análisis por URL y del informe, con datos de demostración, después de elegir sector, mercado piloto y problemas prioritarios. El repositorio se mantiene local hasta que el usuario indique el nombre/visibilidad del repositorio y confirme que quiere publicarlo en GitHub.
+Prototipo inicial implementado en `apps/web`: resumen, formularios de análisis, informe de demostración, prioridades interactivas, exportación JSON y selector español/inglés. No consulta empresas reales ni sitios web.
+
+El siguiente hito es elegir sector, mercado y problemas prioritarios; después se definirá una primera fuente pública aprobada y se conectará el flujo de análisis real. Los pasos de autenticación, persistencia, IA y pagos siguen pendientes.
