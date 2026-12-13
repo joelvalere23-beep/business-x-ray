@@ -1,230 +1,172 @@
-import { useMemo, useState } from 'react';
-import {
-  ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown,
-  CircleHelp, ClipboardList, Compass, FileSearch, Globe2, Link2, Menu,
-  Plus, Search, Settings2, ShieldCheck, Sparkles, Store, Target,
-} from 'lucide-react';
+import { FormEvent, useEffect, useState } from 'react';
+import { BarChart3, CreditCard, Download, FolderOpen, Globe2, LayoutDashboard, Plus, Printer, Settings2, ShieldCheck, X } from 'lucide-react';
+import './styles.css';
 
-type Language = 'es' | 'en';
-type Page = 'overview' | 'new' | 'reports' | 'settings';
-type Report = { id: string; company: string; source: string; createdAt: string; isDemo: boolean };
-
-const copy = {
-  es: {
-    overview: 'Resumen', newAnalysis: 'Nuevo análisis', reports: 'Mis informes', settings: 'Ajustes',
-    title: 'Analiza un negocio con claridad', subtitle: 'Detecta oportunidades con evidencia y decide qué mejorar primero.',
-    placeholderUrl: 'Pega el sitio web de una empresa', placeholderSearch: 'Nombre de empresa, sector o ciudad', analyze: 'Analizar negocio', searchInstead: 'o buscar por nombre', ownBusiness: 'Quiero analizar mi propio negocio',
-    demoTitle: 'Informe de demostración', sample: 'DATOS DE EJEMPLO', notReal: 'No es una empresa real', pulse: 'Pulso del negocio', pulseDesc: 'Lectura orientativa de presencia digital y señales comerciales.', good: 'Buen punto de partida', goodDesc: 'La demostración muestra fortalezas y oportunidades para explicar el informe.',
-    evidence: 'Evidencia por área', evidenceDesc: 'Hallazgos, nivel de confianza y una conclusión accionable.', priorities: 'Prioridades sugeridas', prioritiesDesc: 'Ordenadas por impacto estimado y esfuerzo de implementación.',
-    strong: 'Fuerte', improve: 'Mejorable', confidence: 'Confianza', source: 'Fuente', sourceDesc: 'Contenido del sitio (ejemplo de interfaz)', coverage: 'Cobertura', areas: '3 áreas ilustrativas', date: 'Fecha', sampleOnly: 'Este informe usa datos ficticios. El análisis en vivo todavía no está conectado.',
-    finding1: 'Presencia digital', finding1Text: 'El sitio reúne la información principal y facilita entender cómo contactar al negocio.', finding2: 'Claridad de oferta', finding2Text: 'La propuesta podría explicar mejor qué hace distinto a este negocio para sus clientes.', finding3: 'Experiencia del cliente', finding3Text: 'Sería útil mostrar opciones claras de pedido, reserva o consulta.',
-    priority1: 'Aclarar la propuesta de valor', priority1Text: 'Explica en una frase a quién ayudas y qué resultado ofreces.', priority2: 'Mostrar opiniones de clientes', priority2Text: 'Añade reseñas verificables para responder dudas frecuentes.', priority3: 'Facilitar el siguiente paso', priority3Text: 'Destaca cómo pedir, reservar o solicitar información.', impact: 'Impacto', effort: 'Esfuerzo', high: 'Alto', medium: 'Medio', low: 'Bajo', done: 'Hecho', markDone: 'Marcar como hecho', openDetails: 'Ver evidencia', hideDetails: 'Ocultar evidencia', download: 'Descargar informe',
-    howToStart: 'Empieza un análisis', analyzePublic: 'Analizar empresa', analyzeOwn: 'Mi negocio', publicDesc: 'Usa una URL o busca una empresa para preparar una vista de demostración.', ownDesc: 'Cuéntanos algunos detalles no sensibles para crear un diagnóstico guiado.', businessName: 'Nombre del negocio', website: 'Sitio web (opcional)', sector: 'Sector', country: 'País o región', goal: '¿Qué quieres mejorar primero?', goalPlaceholder: 'Por ejemplo: recibir más consultas desde la web', createDemo: 'Crear diagnóstico de demostración', back: 'Volver al resumen',
-    reportsTitle: 'Tus informes', reportsSub: 'Análisis recientes guardados en este navegador.', noReports: 'Todavía no hay informes creados.', startNow: 'Iniciar un análisis', openReport: 'Abrir informe', demoReport: 'Informe de demostración',
-    settingsTitle: 'Ajustes', settingsSub: 'Personaliza tu experiencia en este prototipo.', language: 'Idioma de la interfaz', spanish: 'Español', english: 'English', privacyTitle: 'Privacidad en esta demo', privacyText: 'Los datos que introduces se usan solo en esta sesión del navegador. No se envían a ningún servicio ni se guardan en una cuenta.', connectionTitle: 'Análisis en vivo', connectionText: 'La consulta de sitios, búsqueda de empresas, cuentas y pagos todavía no está conectada.',
-    prototypeNotice: 'Prototipo: no se consultó la empresa ni el sitio web.', demoReady: 'Vista de demostración preparada', companyRequired: 'Escribe un nombre o una dirección web para continuar.', footer: 'Una lectura clara para decidir qué mejorar.', sectors: ['Selecciona un sector', 'Alimentación y hostelería', 'Salud y bienestar', 'Comercio minorista', 'Servicios profesionales', 'Tecnología', 'Otro'],
-  },
-  en: {
-    overview: 'Overview', newAnalysis: 'New analysis', reports: 'My reports', settings: 'Settings',
-    title: 'See your business clearly', subtitle: 'Find opportunities with evidence and decide what to improve first.',
-    placeholderUrl: 'Paste a company website', placeholderSearch: 'Company name, industry, or city', analyze: 'Analyze business', searchInstead: 'or search by name', ownBusiness: 'I want to analyze my own business',
-    demoTitle: 'Demonstration report', sample: 'SAMPLE DATA', notReal: 'Not a real company', pulse: 'Business pulse', pulseDesc: 'An illustrative read of digital presence and commercial signals.', good: 'A good starting point', goodDesc: 'This demo shows strengths and opportunities to explain the report.',
-    evidence: 'Evidence by area', evidenceDesc: 'Findings, confidence level, and an actionable conclusion.', priorities: 'Suggested priorities', prioritiesDesc: 'Ordered by estimated impact and implementation effort.',
-    strong: 'Strong', improve: 'Could improve', confidence: 'Confidence', source: 'Source', sourceDesc: 'Website content (interface example)', coverage: 'Coverage', areas: '3 illustrative areas', date: 'Date', sampleOnly: 'This report uses fictional data. Live analysis is not connected yet.',
-    finding1: 'Digital presence', finding1Text: 'The site brings together key information and makes it easy to contact the business.', finding2: 'Offer clarity', finding2Text: 'The offer could better explain what makes this business different for its customers.', finding3: 'Customer experience', finding3Text: 'Clear options for ordering, booking, or asking a question would help.',
-    priority1: 'Clarify the value proposition', priority1Text: 'Explain in one sentence who you help and what outcome you offer.', priority2: 'Show customer feedback', priority2Text: 'Add verifiable reviews to address common questions.', priority3: 'Make the next step easier', priority3Text: 'Highlight how to order, book, or request information.', impact: 'Impact', effort: 'Effort', high: 'High', medium: 'Medium', low: 'Low', done: 'Done', markDone: 'Mark as done', openDetails: 'View evidence', hideDetails: 'Hide evidence', download: 'Download report',
-    howToStart: 'Start an analysis', analyzePublic: 'Analyze a company', analyzeOwn: 'My business', publicDesc: 'Use a URL or search for a company to prepare a demonstration view.', ownDesc: 'Share a few non-sensitive details for a guided demonstration.', businessName: 'Business name', website: 'Website (optional)', sector: 'Industry', country: 'Country or region', goal: 'What would you like to improve first?', goalPlaceholder: 'For example: get more enquiries from the website', createDemo: 'Create demo diagnosis', back: 'Back to overview',
-    reportsTitle: 'Your reports', reportsSub: 'Recent analyses saved in this browser.', noReports: 'No reports have been created yet.', startNow: 'Start an analysis', openReport: 'Open report', demoReport: 'Demonstration report',
-    settingsTitle: 'Settings', settingsSub: 'Customize your experience in this prototype.', language: 'Interface language', spanish: 'Español', english: 'English', privacyTitle: 'Privacy in this demo', privacyText: 'Details you enter are used only in this browser session. They are not sent to any service or saved to an account.', connectionTitle: 'Live analysis', connectionText: 'Website checks, company search, accounts, and payments are not connected yet.',
-    prototypeNotice: 'Prototype: the company or website was not checked.', demoReady: 'Demonstration view is ready', companyRequired: 'Enter a name or website address to continue.', footer: 'A clear view to decide what to improve.', sectors: ['Choose an industry', 'Food and hospitality', 'Health and wellness', 'Retail', 'Professional services', 'Technology', 'Other'],
-  },
-} as const;
-
-const findings = [
-  { title: 'finding1', body: 'finding1Text', state: 'strong', confidence: 92, icon: Globe2 },
-  { title: 'finding2', body: 'finding2Text', state: 'improve', confidence: 86, icon: Target },
-  { title: 'finding3', body: 'finding3Text', state: 'improve', confidence: 80, icon: Store },
-] as const;
-
-const priorities = [
-  { title: 'priority1', body: 'priority1Text', impact: 'high', effort: 'low' },
-  { title: 'priority2', body: 'priority2Text', impact: 'medium', effort: 'low' },
-  { title: 'priority3', body: 'priority3Text', impact: 'high', effort: 'medium' },
-] as const;
+type AuthUser = { sub: string; email: string; name: string };
+type View = 'overview' | 'new' | 'reports' | 'integrations' | 'billing' | 'settings';
+type Finding = { id: string; title: string; status: 'found' | 'missing'; detail: string; evidence: string; url: string };
+type Report = { id: string; company: string; score: number; url: string; findings: Finding[]; createdAt: string; coverage: string; limitations: string[] };
+type Plan = { name: string; price: number; currency: string; interval: string; limit: number; features: string[] };
+type Place = { id: string; name: string; address?: string; website?: string; rating?: number; ratingCount?: number; status?: string };
 
 function App() {
-  const [language, setLanguage] = useState<Language>('es');
-  const [page, setPage] = useState<Page>('overview');
-  const [searchMode, setSearchMode] = useState(false);
-  const [ownMode, setOwnMode] = useState(false);
+  const [view, setView] = useState<View>('overview');
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [googleConnected, setGoogleConnected] = useState(false);
   const [query, setQuery] = useState('');
-  const [businessName, setBusinessName] = useState('');
-  const [website, setWebsite] = useState('');
-  const [sector, setSector] = useState('');
-  const [country, setCountry] = useState('');
-  const [goal, setGoal] = useState('');
   const [notice, setNotice] = useState('');
-  const [expanded, setExpanded] = useState<number | null>(null);
-  const [complete, setComplete] = useState<number[]>([]);
-  const [reports, setReports] = useState<Report[]>([{ id: 'demo', company: 'Panadería La Espiga', source: 'demo', createdAt: 'Demostración', isDemo: true }]);
-  const [activeReport, setActiveReport] = useState<Report>(reports[0]);
-  const [mobileMenu, setMobileMenu] = useState(false);
-  const t = copy[language];
+  const [report, setReport] = useState<Report | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [savedReports, setSavedReports] = useState<Report[]>([]);
+  const [plans, setPlans] = useState<Record<string, Plan>>({});
+  const [accountPlan, setAccountPlan] = useState('free');
+  const [accountUsage, setAccountUsage] = useState({ used: 0, limit: 3 });
+  const [placeName, setPlaceName] = useState('');
+  const [placeLocation, setPlaceLocation] = useState('');
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [placesLoading, setPlacesLoading] = useState(false);
 
-  const nav = useMemo(() => [
-    { id: 'overview' as const, label: t.overview, icon: BarChart3 },
-    { id: 'new' as const, label: t.newAnalysis, icon: Plus },
-    { id: 'reports' as const, label: t.reports, icon: ClipboardList },
-    { id: 'settings' as const, label: t.settings, icon: Settings2 },
-  ], [t]);
+  useEffect(() => {
+    fetch('/api/billing/plans').then(r => r.json()).then(d => setPlans(d.plans || {})).catch(() => setPlans({}));
+    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => {
+      setUser(d?.user || null);
+      if (d?.plan) setAccountPlan(d.plan);
+      if (d?.usage) setAccountUsage(d.usage);
+      if (d?.user) fetch('/api/reports').then(r => r.ok ? r.json() : null).then(saved => setSavedReports(saved?.reports || [])).catch(() => setSavedReports([]));
+    }).catch(() => setUser(null));
+    fetch('/api/integrations/google/status').then(r => r.ok ? r.json() : null).then(d => setGoogleConnected(Boolean(d?.connected))).catch(() => setGoogleConnected(false));
+  }, []);
 
-  const startUrlAnalysis = () => {
-    const value = query.trim();
-    if (!value) { setNotice(t.companyRequired); return; }
-    const isUrl = /^(https?:\/\/)?([\w-]+\.)+[\w-]{2,}/i.test(value);
-    const title = isUrl ? value.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[/?#]/)[0] : value;
-    const report = { id: `${Date.now()}`, company: title, source: 'prototype', createdAt: new Date().toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US'), isDemo: true };
-    setActiveReport(report);
-    setReports((items) => [report, ...items.filter((item) => item.id !== 'demo')]);
-    setNotice(t.prototypeNotice);
-    setPage('overview');
-    setOwnMode(false);
-    setExpanded(null);
+  const runAnalysis = async () => {
+    setAnalyzing(true); setNotice('');
+    try {
+      const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: query.trim() }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo analizar la página');
+      setReport(data); setNotice(`Análisis completado para ${data.company}.`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'No se pudo analizar la página'); }
+    finally { setAnalyzing(false); }
   };
 
-  const startOwnAnalysis = () => {
-    if (!businessName.trim()) { setNotice(t.companyRequired); return; }
-    const report = { id: `${Date.now()}`, company: businessName.trim(), source: 'self', createdAt: new Date().toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US'), isDemo: true };
-    setActiveReport(report);
-    setReports((items) => [report, ...items.filter((item) => item.id !== 'demo')]);
-    setNotice(t.demoReady);
-    setPage('overview');
-    setOwnMode(false);
-    setExpanded(null);
+  const submitAuth = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthError('');
+    try {
+      const response = await fetch(`/api/auth/${authMode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo continuar');
+      setUser(data.user); setAuthOpen(false);
+    } catch (error) { setAuthError(error instanceof Error ? error.message : 'No se pudo continuar'); }
   };
 
-  const downloadReport = () => {
-    const payload = { company: activeReport.company, type: 'demonstration', notice: t.sampleOnly, findings: findings.map((item) => ({ title: t[item.title], summary: t[item.body], confidence: `${item.confidence}%` })), priorities: priorities.map((item) => ({ title: t[item.title], impact: t[item.impact], effort: t[item.effort] })) };
-    const file = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(file);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `business-x-ray-${activeReport.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  const logout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null); setGoogleConnected(false);
   };
 
-  const choosePage = (next: Page) => { setPage(next); setNotice(''); setMobileMenu(false); };
+  const connectGoogle = () => {
+    if (!user) { setAuthOpen(true); setNotice('Inicia sesión para conectar Google'); return; }
+    window.location.href = '/api/integrations/google/start';
+  };
 
-  return (
-    <div className="app-shell">
-      <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
-        <button className="brand" onClick={() => choosePage('overview')} aria-label="Business X-Ray, resumen">
-          <span className="brand-mark" aria-hidden="true"><i /><i /></span>
-          <span className="brand-name">BUSINESS<br /><b>X-RAY</b></span>
-        </button>
-        <div className="side-caption">{language === 'es' ? 'ESPACIO DE TRABAJO' : 'WORKSPACE'}</div>
-        <nav className="side-nav" aria-label={language === 'es' ? 'Navegación principal' : 'Main navigation'}>
-          {nav.map(({ id, label, icon: Icon }) => (
-            <button key={id} onClick={() => choosePage(id)} className={`nav-item ${page === id ? 'active' : ''}`}>
-              <Icon size={18} strokeWidth={1.9} /><span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="help-box"><CircleHelp size={17} /><div><strong>{language === 'es' ? '¿Necesitas ayuda?' : 'Need help?'}</strong><span>{language === 'es' ? 'Conoce cómo funciona' : 'Learn how it works'}</span></div><ArrowUpRight size={14} /></div>
-          <div className="profile-row"><div className="avatar">BX</div><div><strong>{language === 'es' ? 'Espacio personal' : 'Personal workspace'}</strong><span>{language === 'es' ? 'Plan de demostración' : 'Demo plan'}</span></div><ChevronDown size={16} /></div>
-        </div>
-      </aside>
+  const searchPlaces = async () => {
+    setPlacesLoading(true); setNotice('');
+    try {
+      const response = await fetch('/api/providers/places/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: placeName, location: placeLocation }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo buscar el negocio');
+      setPlaces(data.places || []);
+    } catch (error) { setPlaces([]); setNotice(error instanceof Error ? error.message : 'No se pudo buscar el negocio'); }
+    finally { setPlacesLoading(false); }
+  };
 
-      <main className="main-area">
-        <header className="topbar">
-          <button className="mobile-menu" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Abrir menú"><Menu size={21} /></button>
-          <div className="breadcrumb"><span>Business X-Ray</span><span className="crumb-slash">/</span><strong>{nav.find((item) => item.id === page)?.label}</strong></div>
-          <div className="topbar-actions"><div className="demo-chip"><span className="demo-dot" />{language === 'es' ? 'Modo demostración' : 'Demo mode'}</div><button className="language-button" onClick={() => setLanguage(language === 'es' ? 'en' : 'es')} aria-label="Change language"><Globe2 size={16} /><span>{language.toUpperCase()}</span></button></div>
-        </header>
+  const saveReport = async () => {
+    if (!report) return;
+    if (!user) { setAuthOpen(true); setNotice('Inicia sesión para guardar el informe en tu cuenta.'); return; }
+    const response = await fetch('/api/reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report }) });
+    const data = await response.json();
+    if (!response.ok) { setNotice(data.error || 'No se pudo guardar el informe.'); return; }
+    setSavedReports(items => [report, ...items.filter(item => item.id !== report.id)]);
+    setNotice('Informe guardado en tu cuenta.');
+  };
+  const downloadJson = () => {
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `business-x-ray-${report.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`; anchor.click(); URL.revokeObjectURL(url);
+  };
+  const checkout = async (plan: 'pro' | 'business') => {
+    if (!user) { setAuthOpen(true); setNotice('Inicia sesión antes de elegir un plan.'); return; }
+    const response = await fetch('/api/billing/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan }) });
+    const data = await response.json();
+    if (!response.ok) { setNotice(data.error || 'No se pudo iniciar el pago.'); return; }
+    window.location.href = data.url;
+  };
+  const openBillingPortal = async () => {
+    const response = await fetch('/api/billing/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    const data = await response.json();
+    if (response.ok) window.location.href = data.url; else setNotice(data.error || 'No se pudo abrir la facturación.');
+  };
 
-        <div className="content-wrap">
-          {page === 'overview' && <>
-            <section className="page-heading">
-              <div><h1>{t.title}</h1><p>{t.subtitle}</p></div>
-              <button className="quiet-button export-top" onClick={downloadReport}><ArrowDownToLine size={16} />{t.download}</button>
-            </section>
-            <section className="analyzer" aria-label={language === 'es' ? 'Analizar empresa' : 'Analyze a company'}>
-              <div className="input-line">
-                <div className="analysis-input-wrap"><Link2 size={19} /><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && startUrlAnalysis()} placeholder={searchMode ? t.placeholderSearch : t.placeholderUrl} aria-label={searchMode ? t.placeholderSearch : t.placeholderUrl} /></div>
-                <button className="primary-button" onClick={startUrlAnalysis}>{t.analyze}<ArrowRight size={17} /></button>
-              </div>
-              <div className="analyzer-links"><button className="text-link" onClick={() => setSearchMode(!searchMode)}><Search size={14} />{searchMode ? t.placeholderUrl : t.searchInstead}</button><span className="link-divider" /><button className="text-link" onClick={() => { setPage('new'); setOwnMode(true); setNotice(''); }}>{t.ownBusiness}<ArrowUpRight size={14} /></button></div>
-              {notice && <div className="notice-line"><ShieldCheck size={15} />{notice}</div>}
-            </section>
+  const nav = [
+    { id: 'overview' as View, label: 'Resumen', icon: LayoutDashboard },
+    { id: 'new' as View, label: 'Nuevo análisis', icon: Plus },
+    { id: 'reports' as View, label: 'Mis informes', icon: FolderOpen },
+    { id: 'integrations' as View, label: 'Integraciones', icon: Globe2 },
+    { id: 'billing' as View, label: 'Plan y facturación', icon: CreditCard },
+    { id: 'settings' as View, label: 'Ajustes', icon: Settings2 },
+  ];
 
-            <section className="report-section">
-              <div className="report-heading"><div><div className="report-title-row"><h2>{t.demoTitle}</h2><span className="sample-label"><Sparkles size={12} />{t.sample}</span></div><p>{t.notReal}</p></div><button className="report-action" onClick={downloadReport}><ArrowDownToLine size={16} /><span>{t.download}</span></button></div>
-              <h3 className="company-title">{activeReport.company}</h3>
-              <div className="report-grid">
-                <div className="report-main">
-                  <section className="pulse-section">
-                    <div className="pulse-copy"><h3>{t.pulse}</h3><p>{t.pulseDesc}</p></div>
-                    <div className="score-ring" aria-label="Puntuación de ejemplo 72 de 100"><div><strong>72</strong><span>/ 100</span></div></div>
-                    <div className="pulse-summary"><span className="summary-tag"><span className="green-dot" />{t.good}</span><p>{t.goodDesc}</p></div>
-                  </section>
-                  <section className="evidence-section">
-                    <div className="section-title"><div><h3>{t.evidence}</h3><p>{t.evidenceDesc}</p></div><button className="icon-button" onClick={() => setExpanded(expanded === -1 ? null : -1)} aria-label={expanded === -1 ? t.hideDetails : t.openDetails}><FileSearch size={18} /></button></div>
-                    <div className="finding-list">
-                      {findings.map((item, index) => {
-                        const Icon = item.icon;
-                        const isExpanded = expanded === index || expanded === -1;
-                        return <article className={`finding ${isExpanded ? 'finding-expanded' : ''}`} key={item.title}>
-                          <button className="finding-row" onClick={() => setExpanded(isExpanded && expanded !== -1 ? null : index)} aria-expanded={isExpanded}>
-                            <span className="finding-icon"><Icon size={18} strokeWidth={1.8} /></span><strong className="finding-name">{t[item.title]}</strong><span className={`status-pill ${item.state}`}>{t[item.state]}</span><span className="confidence"><small>{t.confidence}</small><b>{item.confidence}%</b></span><span className="finding-chevron"><ChevronDown size={16} /></span>
-                          </button>
-                          <p className="finding-summary">{t[item.body]}</p>
-                          {isExpanded && <div className="evidence-detail"><div className="detail-label"><ShieldCheck size={14} />{language === 'es' ? 'Evidencia ilustrativa' : 'Illustrative evidence'}</div><p>{index === 0 ? (language === 'es' ? 'En un análisis real aquí aparecerían las páginas revisadas, el fragmento observado y la fecha de consulta.' : 'A real analysis would show the pages reviewed, observed excerpt, and date checked here.') : (language === 'es' ? 'Este hallazgo es una hipótesis de ejemplo. Un análisis real tendría que contrastarlo con fuentes y datos suficientes.' : 'This finding is an example hypothesis. A real analysis would need to verify it against sufficient sources and data.')}</p></div>}
-                        </article>;
-                      })}
-                    </div>
-                  </section>
-                </div>
-                <aside className="priorities-panel">
-                  <div className="section-title priorities-title"><div><h3>{t.priorities}</h3><p>{t.prioritiesDesc}</p></div><Compass size={18} /></div>
-                  <div className="priority-list">
-                    {priorities.map((item, index) => <article className={`priority-item ${complete.includes(index) ? 'priority-complete' : ''}`} key={item.title}>
-                      <button className="priority-number" onClick={() => setComplete((items) => items.includes(index) ? items.filter((id) => id !== index) : [...items, index])} aria-label={complete.includes(index) ? t.done : t.markDone}>{complete.includes(index) ? <Check size={16} /> : index + 1}</button>
-                      <div className="priority-content"><div className="priority-title-line"><h4>{t[item.title]}</h4><button className="priority-toggle" onClick={() => setComplete((items) => items.includes(index) ? items.filter((id) => id !== index) : [...items, index])}>{complete.includes(index) ? t.done : <Check size={14} />}</button></div><p>{t[item.body]}</p><div className="priority-meta"><span><b>{t.impact}:</b> {t[item.impact]}</span><span><b>{t.effort}:</b> {t[item.effort]}</span></div></div>
-                    </article>)}
-                  </div>
-                </aside>
-              </div>
-              <div className="source-footer"><span><b>{t.source}:</b> {t.sourceDesc}</span><i /><span><b>{t.coverage}:</b> {t.areas}</span><span className="demo-footnote">{t.sampleOnly}</span></div>
-            </section>
-            <footer className="page-footer"><span>{t.footer}</span><button onClick={downloadReport}><ArrowDownToLine size={15} />{t.download}</button></footer>
-          </>}
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><span className="brand-mark"><i /><i /></span><span>BUSINESS<br /><b>X-RAY</b></span></div>
+      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon size={18} />{label}</button>)}</nav>
+      <div className="sidebar-user">
+        <div className="avatar">{user ? user.name.slice(0, 2).toUpperCase() : 'BX'}</div>
+        <div><strong>{user?.name || 'Espacio personal'}</strong><span>{user ? 'Cuenta activa' : 'Sin iniciar sesión'}</span></div>
+      </div>
+    </aside>
 
-          {page === 'new' && <section className="subpage">
-            <button className="back-link" onClick={() => choosePage('overview')}><ArrowRight className="back-arrow" size={15} />{t.back}</button>
-            <div className="page-heading"><div><h1>{t.howToStart}</h1><p>{ownMode ? t.ownDesc : t.publicDesc}</p></div></div>
-            <div className="mode-switch"><button className={!ownMode ? 'selected' : ''} onClick={() => setOwnMode(false)}><Globe2 size={17} />{t.analyzePublic}</button><button className={ownMode ? 'selected' : ''} onClick={() => setOwnMode(true)}><Store size={17} />{t.analyzeOwn}</button></div>
-            {!ownMode ? <div className="form-panel"><label>{searchMode ? t.placeholderSearch : t.placeholderUrl}<span className="optional">*</span><div className="form-input"><Link2 size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchMode ? t.placeholderSearch : t.placeholderUrl} /></div></label><div className="form-note"><ShieldCheck size={16} /><span>{t.prototypeNotice}</span></div><button className="primary-button" onClick={startUrlAnalysis}>{t.analyze}<ArrowRight size={17} /></button></div> : <div className="form-panel own-form">
-              <div className="form-columns"><label>{t.businessName}<span className="optional">*</span><input value={businessName} onChange={(event) => setBusinessName(event.target.value)} placeholder={language === 'es' ? 'Ej.: Panadería La Espiga' : 'e.g. La Espiga Bakery'} /></label><label>{t.website}<input value={website} onChange={(event) => setWebsite(event.target.value)} placeholder="https://" /></label><label>{t.sector}<select value={sector} onChange={(event) => setSector(event.target.value)}>{t.sectors.map((item, index) => <option value={index === 0 ? '' : item} key={item}>{item}</option>)}</select></label><label>{t.country}<input value={country} onChange={(event) => setCountry(event.target.value)} placeholder={language === 'es' ? 'Ej.: España' : 'e.g. Spain'} /></label><label className="goal-field">{t.goal}<textarea value={goal} onChange={(event) => setGoal(event.target.value)} placeholder={t.goalPlaceholder} rows={3} /></label></div>
-              <div className="form-note"><ShieldCheck size={16} /><span>{t.privacyText}</span></div><button className="primary-button" onClick={startOwnAnalysis}>{t.createDemo}<ArrowRight size={17} /></button>
-            </div>}
-          </section>}
+    <main>
+      <header className="topbar"><div><span>Business X-Ray</span><b>{nav.find(item => item.id === view)?.label}</b></div><button className="account-button" onClick={() => user ? logout() : setAuthOpen(true)}>{user ? 'Cerrar sesión' : 'Iniciar sesión'}</button></header>
+      <div className="content">
+        {notice && <div className="notice"><ShieldCheck size={16} />{notice}</div>}
 
-          {page === 'reports' && <section className="subpage">
-            <div className="page-heading"><div><h1>{t.reportsTitle}</h1><p>{t.reportsSub}</p></div><button className="primary-button" onClick={() => choosePage('new')}><Plus size={17} />{t.newAnalysis}</button></div>
-            <div className="reports-list">{reports.length === 0 ? <div className="empty-state"><ClipboardList size={28} /><h3>{t.noReports}</h3><button className="text-link" onClick={() => choosePage('new')}>{t.startNow}<ArrowRight size={14} /></button></div> : reports.map((report) => <article className="saved-report" key={report.id}><div className="saved-icon"><FileSearch size={19} /></div><div className="saved-content"><h3>{report.company}</h3><p>{report.isDemo ? t.demoReport : t.demoTitle} <span>·</span> {report.createdAt}</p></div><span className="sample-label"><Sparkles size={12} />{t.sample}</span><button className="quiet-button" onClick={() => { setActiveReport(report); choosePage('overview'); }}>{t.openReport}<ArrowRight size={15} /></button></article>)}</div>
-          </section>}
+        {view === 'overview' && <>
+          <section className="heading"><div><span className="eyebrow">DIAGNÓSTICO OBSERVABLE</span><h1>Analiza una página web con evidencia</h1><p>Se revisa una página pública HTTPS y se muestran únicamente señales verificables en su HTML.</p></div><button className="primary-button" onClick={() => setView('new')}><Plus size={16} />Nuevo análisis</button></section>
+          <section className="analyzer"><div className="input-wrap"><Globe2 size={20} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://tu-negocio.com" onKeyDown={event => event.key === 'Enter' && runAnalysis()} /></div><button className="primary-button" onClick={runAnalysis} disabled={analyzing}>{analyzing ? 'Analizando…' : 'Analizar página'}</button></section>
+          <section className="metrics"><article><span>Fuente consultada</span><strong>{report ? 'Página HTML' : 'Pendiente'}</strong><small>{report ? report.url : 'Introduce una dirección HTTPS'}</small></article><article><span>Señales revisadas</span><strong>{report ? report.findings.length : 0}</strong><small>Solo contenido observable</small></article><article><span>Cobertura</span><strong>{report ? '1 página' : 'Sin análisis'}</strong><small>Sin rastreo privado</small></article></section>
+          {report ? <section className="report-card"><div className="report-head"><div><span className="eyebrow">INFORME OBSERVADO</span><h2>{report.company}</h2></div><div className="report-actions"><button className="quiet-button" onClick={saveReport}><FolderOpen size={15}/>Guardar</button><button className="quiet-button" onClick={downloadJson}><Download size={15}/>JSON</button><button className="quiet-button" onClick={()=>window.print()}><Printer size={15}/>PDF</button></div></div><div className="report-grid"><div className="score"><strong>{report.score}</strong><span>/100</span><p>Cobertura observable</p></div><div className="findings">{report.findings.map((finding) => <article key={finding.id}><b>{finding.title}</b><span>{finding.status === 'found' ? 'Detectado' : 'No detectado'}</span><p>{finding.detail}</p><small>{finding.evidence}</small></article>)}</div></div><div className="limitations"><strong>Limitaciones</strong>{report.limitations.map((item) => <p key={item}>{item}</p>)}</div></section> : <section className="report-card empty-report"><ShieldCheck size={30} /><h2>Todavía no hay un análisis</h2><p>Introduce una página pública para revisar su HTML. No se harán afirmaciones sobre datos que no fueron observados.</p></section>}
+        </>}
 
-          {page === 'settings' && <section className="subpage">
-            <div className="page-heading"><div><h1>{t.settingsTitle}</h1><p>{t.settingsSub}</p></div></div>
-            <div className="settings-list"><section className="settings-row"><div className="settings-icon"><Globe2 size={19} /></div><div className="settings-copy"><h3>{t.language}</h3><p>{language === 'es' ? 'Elige el idioma de los menús y del informe.' : 'Choose the language for menus and reports.'}</p></div><select value={language} onChange={(event) => setLanguage(event.target.value as Language)}><option value="es">{t.spanish}</option><option value="en">{t.english}</option></select></section><section className="settings-row"><div className="settings-icon"><ShieldCheck size={19} /></div><div className="settings-copy"><h3>{t.privacyTitle}</h3><p>{t.privacyText}</p></div></section><section className="settings-row"><div className="settings-icon"><Link2 size={19} /></div><div className="settings-copy"><h3>{t.connectionTitle}</h3><p>{t.connectionText}</p></div></section><div className="settings-note"><Sparkles size={16} /><span>{language === 'es' ? 'Esta versión sirve para validar el flujo y la presentación antes de conectar fuentes reales.' : 'This version helps validate the workflow and presentation before connecting real sources.'}</span></div></div>
-          </section>}
-        </div>
-      </main>
-      {mobileMenu && <button className="mobile-scrim" aria-label="Cerrar menú" onClick={() => setMobileMenu(false)} />}
-    </div>
-  );
+        {view === 'new' && <section><div className="heading"><div><span className="eyebrow">NUEVO ANÁLISIS</span><h1>Configura el diagnóstico</h1></div></div><div className="form-card"><label>Nombre del negocio<input placeholder="Ej. Panadería La Espiga" /></label><label>Sitio web<input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://" /></label><label>Objetivo<select defaultValue=""><option value="" disabled>Selecciona un objetivo</option><option>Recibir más consultas</option><option>Mejorar ventas</option><option>Aumentar visitas</option><option>Optimizar la conversión</option></select></label><button className="primary-button" onClick={() => setNotice('Configuración guardada. Conecta tus datos para ejecutar el análisis real.')}>Crear diagnóstico</button></div></section>}
+
+        {view === 'reports' && <section><div className="heading"><div><span className="eyebrow">HISTORIAL</span><h1>Mis informes</h1><p>{savedReports.length ? `${savedReports.length} informe(s) guardado(s) en tu cuenta.` : 'Todavía no hay informes guardados.'}</p></div><button className="primary-button" onClick={()=>setView('new')}><Plus size={16}/>Nuevo análisis</button></div><div className="reports-list">{savedReports.map((item)=><article className="saved-report" key={item.id}><div><span className="eyebrow">INFORME OBSERVADO</span><h2>{item.company}</h2><p>{item.url}</p></div><strong>{item.score}/100</strong><button className="quiet-button" onClick={()=>{setReport(item);setView('overview')}}>Abrir</button></article>)}</div></section>}
+
+        {view === 'integrations' && <section>
+          <div className="heading"><div><span className="eyebrow">FUENTES DE DATOS</span><h1>Integraciones</h1><p>Autoriza fuentes con permisos de lectura. Nunca almacenamos contraseñas.</p></div></div>
+          <div className="integration-card"><div className="integration-icon">G</div><div><h2>Google Analytics + Search Console</h2><p>Mide tráfico, consultas, páginas y rendimiento de búsqueda.</p></div><button className={googleConnected ? 'quiet-button' : 'primary-button'} onClick={connectGoogle}>{googleConnected ? 'Reconectar' : 'Conectar Google'}</button></div>
+          <div className="places-card">
+            <div className="places-heading"><div><span className="eyebrow">FICHA PÚBLICA</span><h2>Buscar reseñas y competidores cercanos</h2></div></div>
+            <div className="places-form"><input value={placeName} onChange={(event)=>setPlaceName(event.target.value)} placeholder="Nombre del negocio"/><input value={placeLocation} onChange={(event)=>setPlaceLocation(event.target.value)} placeholder="Ciudad o región"/><button className="primary-button" onClick={searchPlaces} disabled={placesLoading || !placeName.trim()}>{placesLoading?'Buscando…':'Buscar negocios'}</button></div>
+            <div className="places-results">{places.map((place)=><article key={place.id}><div><h3>{place.name}</h3><p>{place.address||'Dirección no publicada'}</p></div><strong>{place.rating ? `${place.rating} ★` : 'Sin valoración'} </strong><span>{place.ratingCount ? `${place.ratingCount} opiniones` : 'Sin cantidad publicada'}</span>{place.website&&<a href={place.website} target="_blank" rel="noreferrer">Web</a>}</article>)}</div>
+          </div>
+        </section>}
+
+        {view === 'billing' && <section><div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div><div className="plan-grid">{(['free','pro','business'] as const).map((key) => { const plan=plans[key]; if(!plan) return null; return <article className={`plan-card ${accountPlan===key?'plan-current':''}`} key={key}><div><span className="eyebrow">{key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature=><li key={feature}><ShieldCheck size={14}/>{feature}</li>)}</ul>{key==='free'?<button className="quiet-button" disabled={accountPlan==='free'}>{accountPlan==='free'?'Plan actual':'Cambiar a Gratis'}</button>:<button className="primary-button" onClick={()=>checkout(key as 'pro'|'business')}>{accountPlan===key?'Plan actual':'Elegir plan'}</button>}</article>; })}</div></section>}
+
+        {view === 'settings' && <section><div className="heading"><div><span className="eyebrow">CUENTA</span><h1>Ajustes</h1></div></div><div className="settings-card"><div><ShieldCheck size={20} /><div><h3>Privacidad y seguridad</h3><p>Las sesiones usan cookies HTTP-only. Los tokens de Google permanecen protegidos y se solicitan con alcance de solo lectura.</p></div></div><div><BarChart3 size={20} /><div><h3>Estado del sistema</h3><p>{googleConnected ? 'Google conectado.' : 'Google pendiente de configuración o autorización.'}</p></div></div></div></section>}
+      </div>
+    </main>
+
+    {authOpen && <div className="auth-backdrop" onMouseDown={event => event.target === event.currentTarget && setAuthOpen(false)}><section className="auth-panel"><button className="auth-close" onClick={() => setAuthOpen(false)}><X size={18} /></button><span className="eyebrow">ACCEDER</span><h2>{authMode === 'login' ? 'Inicia sesión' : 'Crea tu cuenta'}</h2><div className="auth-tabs"><button className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Entrar</button><button className={authMode === 'register' ? 'selected' : ''} onClick={() => setAuthMode('register')}>Crear cuenta</button></div><form onSubmit={submitAuth}>{authMode === 'register' && <label>Nombre<input value={name} onChange={event => setName(event.target.value)} minLength={2} required /></label>}<label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} required /></label><label>Contraseña<input type="password" value={password} onChange={event => setPassword(event.target.value)} minLength={12} placeholder="Mínimo 12 caracteres" required /></label>{authError && <p className="auth-error">{authError}</p>}<button className="primary-button auth-submit">{authMode === 'login' ? 'Entrar' : 'Crear cuenta'}</button></form></section></div>}
+  </div>;
 }
 
 export default App;

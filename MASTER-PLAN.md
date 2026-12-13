@@ -130,8 +130,10 @@ Suscripción como dirección elegida. Propuesta para validar: plan gratuito con 
 7. ¿Qué presupuesto mensual y límite de coste por análisis tenemos?
 8. ¿Qué planes, precios y límites de suscripción se quieren validar?
 
-## Próximo hito
+## Estado actual y siguiente hito
 
-Prototipo inicial implementado en `apps/web`: resumen, formularios de análisis, informe de demostración, prioridades interactivas, exportación JSON y selector español/inglés. No consulta empresas reales ni sitios web.
+El repositorio ya implementa un MVP comercial integrado: análisis real HTTPS por página, búsqueda por Google Places (New), cuenta verificada con PostgreSQL, restablecimiento de contraseña, informes de nube/local, cuotas, exportación/eliminación, Google OAuth cifrado y consultas de solo lectura de GSC/GA4, Stripe Checkout/portal/webhooks y páginas de configuración del plan.
 
-El siguiente hito es elegir sector, mercado y problemas prioritarios; después se definirá una primera fuente pública aprobada y se conectará el flujo de análisis real. Los pasos de autenticación, persistencia, IA y pagos siguen pendientes.
+La propuesta inicial para validar es España y microempresas de servicios, con Gratis 3 análisis/mes, Pro 30 por 19 EUR/mes y Business 150 por 49 EUR/mes. Esta decisión organiza el piloto, pero no sustituye entrevistas y validación de conversión/costes.
+
+El siguiente hito es configuración privada de credenciales, despliegue de staging con base PostgreSQL, correo, Stripe en test y Google Cloud; luego probar flujos completos con cuentas de prueba y terminar revisión legal/seguridad. La lista completa y los bloqueos del propietario están en [docs/GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md). Documentos comerciales y legales se mantienen como propuesta/borradores, pendientes de validación humana y asesoría.

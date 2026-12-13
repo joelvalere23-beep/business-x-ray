@@ -1,0 +1,550 @@
+import 'dotenv/config';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { Pool } from 'pg';
+import { google } from 'googleapis';
+import { z } from 'zod';
+import { analyzeRequest } from '../apps/web/src/server/analyze-site.mjs';
+import { sendTransactionalEmail } from '../integrations/email.ts';
+import { searchGooglePlaces } from '../integrations/places.ts';
+import { createGoogleOAuthClient, decryptRefreshToken, encryptRefreshToken } from '../integrations/google.ts';
+import { stripeRequest, verifyStripeSignature } from '../integrations/stripe.ts';
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(cookieParser());
+const PORT = Number(process.env.PORT || 8787);
+const JWT_SECRET = process.env.JWT_SECRET;
+const APP_URL = (process.env.APP_URL || `http://localhost:${process.env.VERCEL ? (process.env.PORT || 3000) : (process.env.PORT || 5173)}`).replace(/\/$/, '');
+const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true }, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 }) : null;
+const attempts = new Map<string, number[]>();
+const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before-deploy-8d7f0a2';
+const authSchema = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), name: z.string().trim().min(2).max(100).optional() });
+const isSafeHttps = (value: string) => { try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; } };
+const reportSchema = z.object({ id: z.string().uuid(), company: z.string().max(300), url: z.string().url().max(2048).refine(isSafeHttps), createdAt: z.string().datetime(), score: z.number().int().min(0).max(100), findings: z.array(z.object({ id: z.string().max(100), category: z.string().max(100).optional(), title: z.string().max(300), status: z.enum(['found', 'missing', 'limited']), detail: z.string().max(3000), recommendation: z.string().max(2000).optional(), evidence: z.string().max(5000).optional(), url: z.string().url().max(2048).refine(isSafeHttps).optional() })).max(100), coverage: z.string().max(500), limitations: z.array(z.string().max(500)).max(30), pages: z.array(z.string().url().max(2048).refine(isSafeHttps)).max(5).optional() });
+const publicUser = (user: { id: string; email: string; name: string }) => ({ id: user.id, sub: user.id, email: user.email, name: user.name });
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const passwordMaterial = (password: string) => `sha256:${hash(password)}`;
+async function hashPassword(password: string) { return `v2:${await bcrypt.hash(passwordMaterial(password), 12)}`; }
+async function verifyPassword(password: string, stored: string) {
+  if (stored.startsWith('v2:')) return bcrypt.compare(passwordMaterial(password), stored.slice(3));
+  return bcrypt.compare(password, stored);
+}
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Vercel's rewrite sends every API path to this one Express function while preserving it as a query value.
+app.use((req, _res, next) => {
+  if (!process.env.VERCEL) return next();
+  const forwardedPath = new URL(req.url || '/', 'https://business-x-ray.invalid').searchParams.get('__api_path');
+  if (!forwardedPath) return next();
+  if (!/^[A-Za-z0-9_./:-]+$/.test(forwardedPath) || forwardedPath.split('/').includes('..')) return next(new Error('Invalid API path'));
+  const parsed = new URL(req.url || '/', 'https://business-x-ray.invalid'); parsed.searchParams.delete('__api_path');
+  req.url = `/api/${forwardedPath}${parsed.search}`;
+  next();
+});
+
+function limited(req: express.Request, max = 10, windowMs = 15 * 60_000) {
+  const key = String(req.ip || req.socket.remoteAddress || 'unknown'); const now = Date.now();
+  const recent = (attempts.get(key) || []).filter((time) => now - time < windowMs);
+  if (recent.length >= max) return false;
+  recent.push(now); attempts.set(key, recent);
+  if (attempts.size > 2_000) for (const [ip, times] of attempts) if (!times.some((time) => now - time < windowMs)) attempts.delete(ip);
+  return true;
+}
+async function distributedLimit(req: express.Request, res: express.Response, keyType: string, max: number, windowSeconds: number) {
+  if (!pool) {
+    if (limited(req, max, windowSeconds * 1000)) return true;
+    res.status(429).json({ error: 'Demasiadas solicitudes. Prueba más tarde.' }); return false;
+  }
+  const identity = `${keyType}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+  const bucket = hash(`${process.env.RATE_LIMIT_SECRET || sessionSecret}:${identity}`);
+  const result = await pool.query(`INSERT INTO api_rate_limits(bucket_key,window_started,hits) VALUES($1,NOW(),1)
+    ON CONFLICT(bucket_key) DO UPDATE SET hits=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN 1 ELSE api_rate_limits.hits+1 END,
+      window_started=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN NOW() ELSE api_rate_limits.window_started END
+    RETURNING hits`, [bucket, windowSeconds]);
+  if (Math.random() < 0.01) void pool.query("DELETE FROM api_rate_limits WHERE window_started<NOW()-INTERVAL '24 hours'").catch(() => undefined);
+  if (Number(result.rows[0].hits) > max) { res.status(429).json({ error: 'Demasiadas solicitudes. Prueba más tarde.' }); return false; }
+  if (Math.random() < 0.01) {
+    void pool.query("DELETE FROM webhook_events WHERE received_at<NOW()-INTERVAL '180 days'").catch(() => undefined);
+    void pool.query("DELETE FROM guest_analysis_usage WHERE period_start<date_trunc('month',NOW())::date-INTERVAL '3 months'").catch(() => undefined);
+    void pool.query("DELETE FROM analysis_usage WHERE period_start<date_trunc('month',NOW())-INTERVAL '13 months'").catch(() => undefined);
+  }
+  return true;
+}
+function ready(res: express.Response) {
+  if (!pool) { res.status(503).json({ error: 'La base de datos PostgreSQL no está configurada.' }); return false; }
+  if (isProduction && (!JWT_SECRET || JWT_SECRET.length < 32)) { res.status(503).json({ error: 'Falta configurar un secreto de sesión seguro.' }); return false; }
+  if (isProduction && (!process.env.RATE_LIMIT_SECRET || process.env.RATE_LIMIT_SECRET.length < 32)) { res.status(503).json({ error: 'Falta configurar un secreto de rate limit seguro.' }); return false; }
+  return true;
+}
+function signSession(user: { id: string; email: string; name: string }, sid: string) {
+  return jwt.sign({ sub: user.id, sid, email: user.email, name: user.name }, sessionSecret, { expiresIn: '7d', issuer: 'business-x-ray', audience: 'business-x-ray-web' });
+}
+async function setSession(res: express.Response, user: { id: string; email: string; name: string }) {
+  const sid = randomUUID();
+  await pool!.query('DELETE FROM user_sessions WHERE expires_at<NOW()');
+  await pool!.query("INSERT INTO user_sessions(id,user_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '7 days')", [sid, user.id]);
+  res.cookie('session', signSession(user, sid), { httpOnly: true, sameSite: 'lax', secure: isProduction, path: '/', maxAge: 7 * 24 * 60 * 60 * 1000 });
+}
+async function requireUser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!ready(res)) return;
+  const token = req.cookies?.session;
+  if (!token) return res.status(401).json({ error: 'Inicia sesión para continuar.' });
+  try {
+    const claims = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string };
+    const active = await pool!.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [claims.sid, claims.sub]);
+    if (!active.rows.length) { res.clearCookie('session', { path: '/' }); return res.status(401).json({ error: 'La sesión venció o fue revocada. Inicia sesión de nuevo.' }); }
+    res.locals.user = claims; next();
+  }
+  catch { res.clearCookie('session', { path: '/' }); res.status(401).json({ error: 'La sesión venció. Inicia sesión de nuevo.' }); }
+}
+function requireSameOrigin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const origin = req.get('origin');
+  // APP_URL is the canonical public URL. Also accept the exact origin serving this
+  // request so local standalone mode (3000) and Vercel preview/custom domains work.
+  // Browsers cannot forge Host/Origin to make a cross-site request pass this check.
+  const requestOrigin = `${req.protocol}://${req.get('host')}`;
+  const allowedOrigins = new Set([requestOrigin]);
+  try { allowedOrigins.add(new URL(APP_URL).origin); } catch { /* Invalid APP_URL is rejected by deployment configuration. */ }
+  if (origin && !allowedOrigins.has(origin)) {
+    let originHost = '';
+    try { originHost = new URL(origin).host.toLowerCase(); } catch { /* Invalid Origin header. */ }
+    const requestHost = String(req.get('host') || '').toLowerCase();
+    // Reverse proxies can report a different protocol than the browser's Origin.
+    // Host includes the port, so another local app on a different port still fails.
+    if (originHost && originHost === requestHost) return next();
+    const isLoopbackRequest = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(requestHost);
+    const message = isLoopbackRequest ? `Origen no permitido (origin=${origin}; request=${requestOrigin}; host=${requestHost}; app=${APP_URL}).` : 'Origen de solicitud no permitido.';
+    return res.status(403).json({ error: message });
+  }
+  next();
+}
+async function requirePaidPlan(_req: express.Request, res: express.Response, next: express.NextFunction) {
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    const { rows } = await pool!.query("SELECT plan,status FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [userId]);
+    if (!rows.length) return res.status(403).json({ error: 'Esta integración está incluida en los planes Pro y Business.' });
+    res.locals.plan = rows[0].plan; next();
+  } catch { res.status(500).json({ error: 'No se pudo comprobar el plan.' }); }
+}
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.path !== '/billing/webhook') return requireSameOrigin(req, res, next);
+  next();
+});
+
+async function sendEmail(to: string, subject: string, html: string) {
+  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) return false;
+  return sendTransactionalEmail(to, subject, html);
+}
+async function createEmailToken(userId: string, purpose: 'verify' | 'reset') {
+  const token = randomBytes(32).toString('base64url');
+  await pool!.query("DELETE FROM email_tokens WHERE expires_at<NOW()");
+  await pool!.query('DELETE FROM email_tokens WHERE user_id=$1 AND purpose=$2', [userId, purpose]);
+  await pool!.query('INSERT INTO email_tokens(user_id,purpose,token_hash,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'1 hour\')', [userId, purpose, hash(token)]);
+  return token;
+}
+async function sendVerification(user: { id: string; email: string; name: string }) {
+  const token = await createEmailToken(user.id, 'verify'); const link = `${APP_URL}/?verify=${encodeURIComponent(token)}`;
+  const sent = await sendEmail(user.email, 'Verifica tu correo de Business X-Ray', `<p>Hola ${escapeHtml(user.name)},</p><p>Confirma tu correo para activar tu cuenta:</p><p><a href="${link}">Verificar correo</a></p><p>El enlace caduca en una hora.</p>`);
+  return sent ? {} : (!isProduction ? { verificationUrl: link } : null);
+}
+function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!); }
+async function getGoogleClient(userId: string) {
+  const { rows } = await pool!.query('SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider=\'google\'', [userId]);
+  if (!rows.length) return null;
+  const oauth = createGoogleOAuthClient(); oauth.setCredentials({ refresh_token: decryptRefreshToken(rows[0].refresh_token_ciphertext) });
+  oauth.on('tokens', (tokens) => { if (tokens.refresh_token) void pool!.query("UPDATE integrations SET refresh_token_ciphertext=$2 WHERE user_id=$1 AND provider='google'", [userId, encryptRefreshToken(tokens.refresh_token)]).catch(() => undefined); });
+  return oauth;
+}
+async function enforceAnalysisQuota(userId: string, res: express.Response) {
+  const { rows } = await pool!.query('SELECT plan,status FROM subscriptions WHERE user_id=$1', [userId]);
+  const subscribed = ['active', 'trialing'].includes(rows[0]?.status);
+  const plan = subscribed ? rows[0].plan : 'free';
+  const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
+  const limit = limits[plan] || limits.free;
+  const client = await pool!.connect(); const id = randomUUID();
+  try {
+    await client.query('BEGIN');
+    await client.query("INSERT INTO analysis_usage(user_id,period_start,used) VALUES($1,date_trunc('month',NOW()),0) ON CONFLICT DO NOTHING", [userId]);
+    const usage = await client.query("SELECT period_start,used FROM analysis_usage WHERE user_id=$1 AND period_start=date_trunc('month',NOW()) FOR UPDATE", [userId]);
+    await client.query('DELETE FROM analysis_reservations WHERE expires_at<NOW()');
+    const pending = await client.query('SELECT COUNT(*)::int AS count FROM analysis_reservations WHERE user_id=$1 AND period_start=$2 AND expires_at>NOW()', [userId, usage.rows[0].period_start]);
+    if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= limit) { await client.query('ROLLBACK'); res.status(429).json({ error: `Has alcanzado el límite mensual de tu plan (${limit} análisis).` }); return false; }
+    await client.query('INSERT INTO analysis_reservations(id,user_id,period_start,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'2 minutes\')', [id, userId, usage.rows[0].period_start]);
+    await client.query('COMMIT'); res.locals.analysisReservation = { id, userId, periodStart: usage.rows[0].period_start };
+  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; }
+  finally { client.release(); }
+  res.locals.plan = plan; res.locals.monthlyLimit = limit; return true;
+}
+async function enforceGuestAnalysisQuota(req: express.Request, res: express.Response) {
+  if (!pool) return true;
+  const bucketKey = hash(`${process.env.RATE_LIMIT_SECRET || sessionSecret}:guest:${req.ip || req.socket.remoteAddress || 'unknown'}`);
+  const client = await pool.connect(); const id = randomUUID();
+  try {
+    await client.query('BEGIN');
+    await client.query("INSERT INTO guest_analysis_usage(bucket_key,period_start,used) VALUES($1,date_trunc('month',NOW())::date,0) ON CONFLICT DO NOTHING", [bucketKey]);
+    const usage = await client.query("SELECT period_start,used FROM guest_analysis_usage WHERE bucket_key=$1 AND period_start=date_trunc('month',NOW())::date FOR UPDATE", [bucketKey]);
+    await client.query('DELETE FROM analysis_reservations WHERE expires_at<NOW()');
+    const pending = await client.query('SELECT COUNT(*)::int AS count FROM analysis_reservations WHERE quota_key=$1 AND period_start=$2 AND expires_at>NOW()', [bucketKey, usage.rows[0].period_start]);
+    if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= 3) { await client.query('ROLLBACK'); res.status(429).json({ error: 'Has alcanzado los 3 análisis gratuitos de este mes. Crea una cuenta para guardar tus informes.' }); return false; }
+    await client.query('INSERT INTO analysis_reservations(id,quota_key,period_start,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'2 minutes\')', [id, bucketKey, usage.rows[0].period_start]);
+    await client.query('COMMIT'); res.locals.analysisReservation = { id, bucketKey, periodStart: usage.rows[0].period_start };
+  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; }
+  finally { client.release(); }
+  return true;
+}
+async function finalizeAnalysisReservation(reservation: { id: string; userId?: string; bucketKey?: string; periodStart: string }, succeeded: boolean) {
+  const client = await pool!.connect();
+  try {
+    await client.query('BEGIN');
+    if (reservation.userId) await client.query('UPDATE analysis_usage SET used=used+$3 WHERE user_id=$1 AND period_start=$2', [reservation.userId, reservation.periodStart, succeeded ? 1 : 0]);
+    else if (reservation.bucketKey) await client.query('UPDATE guest_analysis_usage SET used=used+$3 WHERE bucket_key=$1 AND period_start=$2', [reservation.bucketKey, reservation.periodStart, succeeded ? 1 : 0]);
+    await client.query('DELETE FROM analysis_reservations WHERE id=$1', [reservation.id]);
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; }
+  finally { client.release(); }
+}
+
+// Stripe webhooks need the raw body to authenticate the signature.
+app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!secret) return res.status(503).send('Billing webhook is not configured');
+  if (!pool) return res.status(503).send('Billing database is not configured');
+  const signature = req.get('stripe-signature') || '';
+  try {
+    const raw = req.body as Buffer;
+    if (!verifyStripeSignature(raw, signature, secret)) return res.status(400).send('Invalid webhook signature');
+    const event = JSON.parse(raw.toString('utf8'));
+    if ((await pool.query('SELECT 1 FROM webhook_events WHERE id=$1', [event.id])).rows.length) return res.json({ received: true, duplicate: true });
+    const object = event.data?.object;
+    if (['checkout.session.completed', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'].includes(event.type)) {
+      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+      let userId = object.metadata?.userId;
+      if (!userId && customer) userId = (await pool!.query('SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1', [customer])).rows[0]?.user_id;
+      if (userId && event.type !== 'checkout.session.completed') {
+        const priceId = object.items?.data?.[0]?.price?.id;
+        const plan = priceId === process.env.STRIPE_PRICE_BUSINESS ? 'business' : priceId === process.env.STRIPE_PRICE_PRO ? 'pro' : 'free';
+        await pool!.query(`INSERT INTO subscriptions(user_id,stripe_subscription_id,stripe_price_id,plan,status,current_period_end,cancel_at_period_end)
+          VALUES($1,$2,$3,$4,$5,to_timestamp($6),$7) ON CONFLICT(user_id) DO UPDATE SET stripe_subscription_id=EXCLUDED.stripe_subscription_id,stripe_price_id=EXCLUDED.stripe_price_id,plan=EXCLUDED.plan,status=EXCLUDED.status,current_period_end=EXCLUDED.current_period_end,cancel_at_period_end=EXCLUDED.cancel_at_period_end,updated_at=NOW()`, [userId, object.id, priceId || null, plan, object.status || 'canceled', object.current_period_end || null, Boolean(object.cancel_at_period_end)]);
+      }
+    }
+    if (event.type === 'invoice.payment_failed') {
+      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+      if (customer) await pool!.query("UPDATE subscriptions SET status='past_due',updated_at=NOW() WHERE user_id=(SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1)", [customer]);
+    }
+    if (event.type === 'invoice.paid') {
+      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+      if (customer) await pool!.query("UPDATE subscriptions SET status='active',updated_at=NOW() WHERE user_id=(SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1)", [customer]);
+    }
+    await pool.query("INSERT INTO webhook_events(id,provider) VALUES($1,'stripe') ON CONFLICT(id) DO NOTHING", [event.id]);
+    res.json({ received: true });
+  } catch (error) { console.error('Stripe webhook processing failed', error instanceof Error ? error.message : 'unknown error'); res.status(400).send('Webhook could not be processed'); }
+});
+app.use(express.json({ limit: '1mb' }));
+
+function validSecret(value: string | undefined, prefix: string) {
+  return Boolean(value && !value.includes('xxxxxxxx') && !value.startsWith('replace-') && value.startsWith(prefix));
+}
+
+app.get('/api/health', async (_req, res) => {
+  let database = false; if (pool) { try { await pool.query('SELECT 1'); database = true; } catch { database = false; } }
+  const email = validSecret(process.env.RESEND_API_KEY, 're_') && Boolean(process.env.EMAIL_FROM && !process.env.EMAIL_FROM.includes('example.com'));
+  const billing = Boolean(process.env.STRIPE_SECRET_KEY && (process.env.STRIPE_SECRET_KEY.startsWith('sk_test_') || process.env.STRIPE_SECRET_KEY.startsWith('rk_test_')) && !process.env.STRIPE_SECRET_KEY.includes('xxxxxxxx') && validSecret(process.env.STRIPE_WEBHOOK_SECRET, 'whsec_') && Boolean(process.env.STRIPE_PRICE_PRO && !process.env.STRIPE_PRICE_PRO.includes('xxxxxxxx') && process.env.STRIPE_PRICE_BUSINESS && !process.env.STRIPE_PRICE_BUSINESS.includes('yyyyyyyy')));
+  const googleOAuth = Boolean(process.env.GOOGLE_CLIENT_ID?.endsWith('.apps.googleusercontent.com') && process.env.GOOGLE_CLIENT_SECRET && !process.env.GOOGLE_CLIENT_SECRET.includes('your-google') && process.env.TOKEN_ENCRYPTION_KEY && !process.env.TOKEN_ENCRYPTION_KEY.includes('replace-with'));
+  const companySearch = validSecret(process.env.GOOGLE_PLACES_API_KEY, 'AIza');
+  res.json({ ok: true, services: { database, email, billing, googleOAuth, companySearch } });
+});
+
+app.post('/api/auth/register', async (req, res) => {
+  if (!ready(res)) return;
+  if (isProduction && (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM)) return res.status(503).json({ error: 'El servicio de correo transaccional no está configurado.' });
+  if (!(await distributedLimit(req, res, 'auth-register', 5, 900))) return;
+  const parsed = authSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Escribe nombre, correo válido y una contraseña de 12 a 128 caracteres.' });
+  const { email, password, name } = parsed.data; const normalizedEmail = email.toLowerCase();
+  try {
+    const passwordHash = await hashPassword(password);
+    const { rows } = await pool!.query('INSERT INTO users(email,name,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id,email,name', [normalizedEmail, name || normalizedEmail.split('@')[0], passwordHash]);
+    if (!rows.length) return res.status(409).json({ error: 'Ese correo ya tiene una cuenta. Inicia sesión o recupera el acceso.' });
+    const user = rows[0]; const sent = await sendVerification(user);
+    if (sent === null) return res.status(503).json({ error: 'La cuenta se creó, pero falta configurar el envío de correo para verificarla. Contacta al soporte.' });
+    res.status(201).json({ message: 'Revisa tu correo para verificar tu cuenta.', ...sent });
+  } catch (error) { console.error('Account registration failed', error instanceof Error ? error.message : 'unknown error'); res.status(500).json({ error: 'No se pudo crear la cuenta.' }); }
+});
+app.post('/api/auth/verify', async (req, res) => {
+  if (!ready(res)) return;
+  const token = z.string().min(32).max(128).safeParse(req.body?.token);
+  if (!token.success) return res.status(400).json({ error: 'Enlace de verificación inválido.' });
+  try {
+    const result = await pool!.query(`UPDATE users SET email_verified=TRUE,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='verify' AND expires_at>NOW()) RETURNING id,email,name`, [hash(token.data)]);
+    if (!result.rows.length) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Solicita otro.' });
+    await pool!.query("DELETE FROM email_tokens WHERE token_hash=$1", [hash(token.data)]); await setSession(res, result.rows[0]);
+    res.json({ user: publicUser(result.rows[0]), message: 'Correo verificado.' });
+  } catch { res.status(500).json({ error: 'No se pudo verificar el correo.' }); }
+});
+app.post('/api/auth/resend-verification', async (req, res) => {
+  if (!ready(res)) return; const parsed = z.string().email().max(254).safeParse(req.body?.email);
+  if (!parsed.success) return res.status(400).json({ error: 'Correo inválido.' });
+  if (!(await distributedLimit(req, res, 'auth-resend', 5, 3600))) return;
+  try {
+    const user = (await pool!.query('SELECT id,email,name FROM users WHERE email=$1 AND email_verified=FALSE', [parsed.data.toLowerCase()])).rows[0];
+    if (user) await sendVerification(user);
+    res.json({ message: 'Si la cuenta necesita verificación, recibirás un correo.' });
+  } catch { res.status(500).json({ error: 'No se pudo enviar el correo.' }); }
+});
+app.post('/api/auth/login', async (req, res) => {
+  if (!ready(res)) return;
+  if (!(await distributedLimit(req, res, 'auth-login', 10, 900))) return;
+  const parsed = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(128) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Escribe correo y contraseña.' });
+  try {
+    const user = (await pool!.query('SELECT id,email,name,password_hash,email_verified FROM users WHERE email=$1', [parsed.data.email.toLowerCase()])).rows[0];
+    if (!user || !user.password_hash || !(await verifyPassword(parsed.data.password, user.password_hash))) return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
+    if (!user.password_hash.startsWith('v2:')) await pool!.query('UPDATE users SET password_hash=$2,updated_at=NOW() WHERE id=$1', [user.id, await hashPassword(parsed.data.password)]);
+    if (!user.email_verified) return res.status(403).json({ error: 'Verifica tu correo antes de iniciar sesión.', code: 'EMAIL_NOT_VERIFIED' });
+    await setSession(res, user); res.json({ user: publicUser(user) });
+  } catch { res.status(500).json({ error: 'No se pudo iniciar sesión.' }); }
+});
+app.post('/api/auth/forgot-password', async (req, res) => {
+  if (!ready(res)) return; const parsed = z.string().email().max(254).safeParse(req.body?.email);
+  if (!parsed.success) return res.status(400).json({ error: 'Correo inválido.' });
+  if (!(await distributedLimit(req, res, 'auth-recovery', 5, 3600))) return;
+  try {
+    const user = (await pool!.query('SELECT id,email,name FROM users WHERE email=$1 AND email_verified=TRUE', [parsed.data.toLowerCase()])).rows[0];
+    if (user) {
+      const token = await createEmailToken(user.id, 'reset'); const link = `${APP_URL}/?reset=${encodeURIComponent(token)}`;
+      await sendEmail(user.email, 'Restablece tu contraseña de Business X-Ray', `<p>Hola ${escapeHtml(user.name)},</p><p><a href="${link}">Crear una contraseña nueva</a></p><p>El enlace caduca en una hora. Si no pediste este cambio, ignora el mensaje.</p>`);
+      if (!isProduction && !(process.env.RESEND_API_KEY && process.env.EMAIL_FROM)) return res.json({ message: 'Si el correo está registrado, recibirás instrucciones.', resetUrl: link });
+    }
+    res.json({ message: 'Si el correo está registrado, recibirás instrucciones.' });
+  } catch { res.status(500).json({ error: 'No se pudo solicitar la recuperación.' }); }
+});
+app.post('/api/auth/reset-password', async (req, res) => {
+  if (!ready(res)) return;
+  const parsed = z.object({ token: z.string().min(32).max(128), password: z.string().min(12).max(128) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'El enlace y la nueva contraseña (12–128 caracteres) son obligatorios.' });
+  try {
+    const passwordHash = await hashPassword(parsed.data.password);
+    const updated = await pool!.query(`UPDATE users SET password_hash=$2,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='reset' AND expires_at>NOW()) RETURNING id`, [hash(parsed.data.token), passwordHash]);
+    if (!updated.rows.length) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Solicita otro.' });
+    await pool!.query("DELETE FROM email_tokens WHERE user_id=$1 AND purpose='reset'", [updated.rows[0].id]);
+    await pool!.query('DELETE FROM user_sessions WHERE user_id=$1', [updated.rows[0].id]);
+    res.json({ message: 'Contraseña actualizada. Ya puedes iniciar sesión.' });
+  } catch { res.status(500).json({ error: 'No se pudo actualizar la contraseña.' }); }
+});
+app.get('/api/auth/me', requireUser, async (_req, res) => {
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    const { rows } = await pool!.query(`SELECT u.id,u.email,u.name,COALESCE(s.plan,'free') AS plan,COALESCE(s.status,'free') AS subscription_status,s.current_period_end,s.cancel_at_period_end,
+      COALESCE((SELECT used::int FROM analysis_usage a WHERE a.user_id=u.id AND a.period_start=date_trunc('month',NOW())),0) AS used
+      FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id WHERE u.id=$1 AND u.email_verified=TRUE`, [userId]);
+    if (!rows.length) return res.status(401).json({ error: 'La cuenta no está disponible.' });
+    const row = rows[0]; const entitled = ['active', 'trialing'].includes(row.subscription_status); const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
+    res.json({ user: publicUser(row), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 3 } });
+  } catch { res.status(500).json({ error: 'No se pudo cargar la cuenta.' }); }
+});
+app.post('/api/auth/logout', async (req, res) => {
+  try { const token = req.cookies?.session; if (token) { const claims = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sid?: string }; if (claims.sid) await pool?.query('DELETE FROM user_sessions WHERE id=$1', [claims.sid]); } } catch { /* expired cookie is cleared below */ }
+  res.clearCookie('session', { path: '/' }); res.status(204).end();
+});
+app.delete('/api/account', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try {
+    const stripeCustomer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [userId])).rows[0]?.stripe_customer_id;
+    if (stripeCustomer && process.env.STRIPE_SECRET_KEY) {
+      const subscription = (await pool!.query('SELECT stripe_subscription_id FROM subscriptions WHERE user_id=$1', [userId])).rows[0]?.stripe_subscription_id;
+      if (subscription) await stripeRequest(process.env.STRIPE_SECRET_KEY!, `/subscriptions/${subscription}`, 'DELETE').catch(() => undefined);
+      await stripeRequest(process.env.STRIPE_SECRET_KEY!, `/customers/${stripeCustomer}`, 'DELETE').catch(() => undefined);
+    }
+    const integration = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
+    if (integration) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: decryptRefreshToken(integration.refresh_token_ciphertext) }) }).catch(() => undefined);
+    await pool!.query('DELETE FROM users WHERE id=$1', [userId]); res.clearCookie('session', { path: '/' }); res.status(204).end();
+  } catch { res.status(500).json({ error: 'No se pudo eliminar la cuenta. Contacta al soporte.' }); }
+});
+app.get('/api/account/export', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try {
+    const [user, reports, businesses] = await Promise.all([
+      pool!.query('SELECT id,email,name,created_at FROM users WHERE id=$1', [userId]),
+      pool!.query('SELECT id,status,payload,source_status,created_at,completed_at FROM reports WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
+      pool!.query('SELECT id,name,website,sector,country,goal,created_at FROM businesses WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
+    ]);
+    res.setHeader('Content-Disposition', 'attachment; filename="business-x-ray-data.json"').json({ exportedAt: new Date().toISOString(), user: user.rows[0], reports: reports.rows, businesses: businesses.rows });
+  } catch { res.status(500).json({ error: 'No se pudieron exportar los datos.' }); }
+});
+
+app.get('/api/reports', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try { const { rows } = await pool!.query("SELECT payload FROM reports WHERE user_id=$1 AND status='completed' ORDER BY created_at DESC LIMIT 500", [userId]); res.json({ reports: rows.map((row) => row.payload) }); }
+  catch { res.status(500).json({ error: 'No se pudieron cargar los informes.' }); }
+});
+app.post('/api/reports', requireUser, async (req, res) => {
+  const parsed = reportSchema.safeParse(req.body?.report);
+  if (!parsed.success) return res.status(400).json({ error: 'El informe no tiene un formato válido.' });
+  const userId = (res.locals.user as { sub: string }).sub; const report = parsed.data;
+  const client = await pool!.connect();
+  try {
+    await client.query('BEGIN');
+    const business = await client.query(`INSERT INTO businesses(user_id,name,website) VALUES($1,$2,$3) ON CONFLICT(user_id,website) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [userId, report.company, new URL(report.url).origin]);
+    await client.query(`INSERT INTO reports(id,business_id,user_id,status,payload,source_status,created_at,completed_at) VALUES($1,$2,$3,'completed',$4::jsonb,$5::jsonb,$6,NOW()) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload WHERE reports.user_id=$3`, [report.id, business.rows[0].id, userId, JSON.stringify(report), JSON.stringify({ url: 'observed-public-website', checkedAt: report.createdAt }), report.createdAt]);
+    await client.query('COMMIT'); res.status(201).json({ saved: true, id: report.id });
+  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); console.error('Report save failed', error instanceof Error ? error.message : 'unknown error'); res.status(500).json({ error: 'No se pudo guardar el informe en tu cuenta.' }); }
+  finally { client.release(); }
+});
+app.delete('/api/reports/:id', requireUser, async (req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try { const result = await pool!.query('DELETE FROM reports WHERE id=$1 AND user_id=$2', [req.params.id, userId]); result.rowCount ? res.status(204).end() : res.status(404).json({ error: 'Informe no encontrado.' }); }
+  catch { res.status(500).json({ error: 'No se pudo eliminar el informe.' }); }
+});
+app.delete('/api/reports', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try { await pool!.query('DELETE FROM reports WHERE user_id=$1', [userId]); res.status(204).end(); }
+  catch { res.status(500).json({ error: 'No se pudieron eliminar los informes.' }); }
+});
+app.post('/api/analyze', async (req, res) => {
+  if (pool && !(await distributedLimit(req, res, 'analyze', 8, 60))) return;
+  const token = req.cookies?.session;
+  if (token) {
+    try { const user = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string }; const active = await pool?.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [user.sid, user.sub]); if (!active?.rows.length) throw Object.assign(new Error('Revoked session'), { name: 'JsonWebTokenError' }); if (!ready(res) || !(await enforceAnalysisQuota(user.sub, res))) return; res.locals.analysisUser = user.sub; }
+    catch (error) { if ((error as Error).name !== 'JsonWebTokenError' && (error as Error).name !== 'TokenExpiredError') return res.status(500).json({ error: 'No se pudo comprobar el límite del plan.' }); }
+  }
+  if (!res.locals.analysisReservation && !(await enforceGuestAnalysisQuota(req, res))) return;
+  const original = res.end.bind(res); const chunks: Buffer[] = [];
+  res.end = ((chunk?: any, ...args: any[]) => {
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const result = original(chunk, ...args);
+    const userId = res.locals.analysisUser; let report: any = null;
+    try { if (chunks.length) report = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { report = null; }
+    const reservation = res.locals.analysisReservation as { id: string; userId?: string; bucketKey?: string; periodStart: string } | undefined;
+    if (reservation) void finalizeAnalysisReservation(reservation, res.statusCode === 200 && Boolean(report?.id)).catch(() => console.error('Analysis quota finalization failed'));
+    if (userId && res.statusCode === 200 && report?.id) void (async () => {
+      const client = await pool!.connect();
+      try {
+        await client.query('BEGIN');
+        const business = await client.query(`INSERT INTO businesses(user_id,name,website) VALUES($1,$2,$3) ON CONFLICT(user_id,website) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [userId, report.company, new URL(report.url).origin]);
+        await client.query(`INSERT INTO reports(id,business_id,user_id,status,payload,source_status,created_at,completed_at) VALUES($1,$2,$3,'completed',$4::jsonb,$5::jsonb,$6,NOW()) ON CONFLICT(id) DO NOTHING`, [report.id, business.rows[0].id, userId, JSON.stringify(report), JSON.stringify({ url: 'observed-public-website', checkedAt: report.createdAt }), report.createdAt]);
+        await client.query('COMMIT');
+      } catch { await client.query('ROLLBACK').catch(() => undefined); console.error('Analyzed report persistence failed'); }
+      finally { client.release(); }
+    })();
+    return result;
+  }) as typeof res.end;
+  await analyzeRequest(req, res);
+});
+
+const PLANS = {
+  free: { name: 'Gratis', price: 0, currency: 'EUR', interval: 'month', limit: 3, features: ['3 análisis al mes', 'Historial de informes', 'Exportación JSON'] },
+  pro: { name: 'Pro', price: 19, currency: 'EUR', interval: 'month', limit: 30, priceEnv: 'STRIPE_PRICE_PRO', features: ['30 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
+  business: { name: 'Business', price: 49, currency: 'EUR', interval: 'month', limit: 150, priceEnv: 'STRIPE_PRICE_BUSINESS', features: ['150 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
+};
+app.get('/api/billing/plans', (_req, res) => res.json({ market: 'España y mercado hispanohablante piloto', currency: 'EUR', available: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_PRO && process.env.STRIPE_PRICE_BUSINESS), plans: PLANS }));
+app.post('/api/billing/checkout', requireUser, async (req, res) => {
+  const parsed = z.enum(['pro', 'business']).safeParse(req.body?.plan);
+  if (!parsed.success) return res.status(400).json({ error: 'Plan no válido.' });
+  const priceId = parsed.data === 'pro' ? process.env.STRIPE_PRICE_PRO : process.env.STRIPE_PRICE_BUSINESS;
+  if (!priceId || !process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'El pago no está configurado. Faltan las claves y los precios de Stripe.' });
+  if (!ready(res)) return;
+  const user = res.locals.user as { sub: string; email: string };
+  try {
+    let customer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [user.sub])).rows[0]?.stripe_customer_id;
+    if (!customer) {
+      const created = await stripeRequest(process.env.STRIPE_SECRET_KEY!, '/customers', 'POST', new URLSearchParams({ email: user.email, 'metadata[userId]': user.sub })); customer = created.id;
+      await pool!.query('INSERT INTO billing_customers(user_id,stripe_customer_id) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET stripe_customer_id=EXCLUDED.stripe_customer_id', [user.sub, customer]);
+    }
+    const session = await stripeRequest(process.env.STRIPE_SECRET_KEY!, '/checkout/sessions', 'POST', new URLSearchParams({ mode: 'subscription', customer, 'line_items[0][price]': priceId, 'line_items[0][quantity]': '1', success_url: `${APP_URL}/?billing=success`, cancel_url: `${APP_URL}/?billing=cancel`, client_reference_id: user.sub, 'metadata[userId]': user.sub, 'subscription_data[metadata][userId]': user.sub, 'billing_address_collection': 'required', 'automatic_tax[enabled]': 'true', 'allow_promotion_codes': 'true' }));
+    res.json({ url: session.url });
+  } catch (error) { console.error('Checkout creation failed', error instanceof Error ? error.message : 'unknown error'); res.status(502).json({ error: error instanceof Error ? error.message : 'No se pudo abrir el pago.' }); }
+});
+app.post('/api/billing/portal', requireUser, async (_req, res) => {
+  const user = res.locals.user as { sub: string };
+  try {
+    const customer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [user.sub])).rows[0]?.stripe_customer_id;
+    if (!customer) return res.status(404).json({ error: 'Todavía no hay una suscripción para administrar.' });
+    const session = await stripeRequest(process.env.STRIPE_SECRET_KEY!, '/billing_portal/sessions', 'POST', new URLSearchParams({ customer, return_url: `${APP_URL}/?billing=return` })); res.json({ url: session.url });
+  } catch { res.status(502).json({ error: 'No se pudo abrir el portal de facturación.' }); }
+});
+app.get('/api/billing/status', requireUser, async (_req, res) => {
+  const user = res.locals.user as { sub: string };
+  try { const { rows } = await pool!.query('SELECT plan,status,current_period_end,cancel_at_period_end FROM subscriptions WHERE user_id=$1', [user.sub]); res.json({ subscription: rows[0] || { plan: 'free', status: 'free' } }); }
+  catch { res.status(500).json({ error: 'No se pudo consultar la suscripción.' }); }
+});
+
+app.post('/api/providers/places/search', async (req, res) => {
+  const parsed = z.object({ name: z.string().trim().min(2).max(160), location: z.string().trim().min(2).max(160) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Indica el nombre del negocio y la ciudad o el país.' });
+  if (!process.env.GOOGLE_PLACES_API_KEY) return res.status(503).json({ error: 'La búsqueda pública necesita una clave de Google Places API (New).' });
+  if (!(await distributedLimit(req, res, 'places', 10, 60))) return;
+  try {
+    const places = await searchGooglePlaces(parsed.data.name, parsed.data.location!, process.env.GOOGLE_PLACES_API_KEY); res.json({ provider: 'Google Places API (New)', retrievedAt: new Date().toISOString(), places });
+  } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'No se pudo consultar Google Places.' }); }
+});
+
+app.get('/api/integrations/google/start', requireUser, requirePaidPlan, (_req, res) => {
+  if (!process.env.TOKEN_ENCRYPTION_KEY) return res.status(503).json({ error: 'El cifrado seguro de tokens de Google no está configurado.' });
+  try {
+    const oauth = createGoogleOAuthClient(); const state = randomBytes(32).toString('base64url');
+    res.cookie('google_oauth_state', state, { httpOnly: true, sameSite: 'lax', secure: isProduction, path: '/api/integrations/google', maxAge: 10 * 60 * 1000 });
+    res.redirect(oauth.generateAuthUrl({ access_type: 'offline', prompt: 'consent', state, include_granted_scopes: true, scope: ['https://www.googleapis.com/auth/analytics.readonly', 'https://www.googleapis.com/auth/webmasters.readonly'] }));
+  } catch { res.status(503).json({ error: 'Google OAuth no está configurado.' }); }
+});
+app.get('/api/integrations/google/callback', requireUser, requirePaidPlan, async (req, res) => {
+  try {
+    const state = String(req.query.state || ''); const code = String(req.query.code || '');
+    if (!code || !state || state !== req.cookies?.google_oauth_state) return res.status(400).send('No se pudo verificar la autorización de Google.');
+    res.clearCookie('google_oauth_state', { path: '/api/integrations/google' });
+    const userId = (res.locals.user as { sub: string }).sub; const oauth = createGoogleOAuthClient(); const { tokens } = await oauth.getToken(code);
+    const old = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
+    const refresh = tokens.refresh_token || (old ? decryptRefreshToken(old.refresh_token_ciphertext) : null);
+    if (!refresh) return res.redirect(`${APP_URL}/?google=reauthorize`);
+    const ciphertext = encryptRefreshToken(refresh);
+    await pool!.query(`INSERT INTO integrations(user_id,provider,refresh_token_ciphertext,scopes,connected_at) VALUES($1,'google',$2,$3,NOW()) ON CONFLICT(user_id,provider) DO UPDATE SET refresh_token_ciphertext=EXCLUDED.refresh_token_ciphertext,scopes=EXCLUDED.scopes,connected_at=NOW()`, [userId, ciphertext, tokens.scope || '']);
+    res.redirect(`${APP_URL}/?google=connected`);
+  } catch (error) { console.error('Google OAuth callback failed', error instanceof Error ? error.message : 'unknown error'); res.redirect(`${APP_URL}/?google=error`); }
+});
+app.get('/api/integrations/google/status', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try { const { rows } = await pool!.query("SELECT scopes,connected_at FROM integrations WHERE user_id=$1 AND provider='google'", [userId]); res.json({ connected: Boolean(rows.length), available: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.TOKEN_ENCRYPTION_KEY), connectedAt: rows[0]?.connected_at, scopes: rows[0]?.scopes?.split(' ') || [] }); }
+  catch { res.status(500).json({ error: 'No se pudo comprobar la conexión.' }); }
+});
+app.delete('/api/integrations/google', requireUser, async (_req, res) => {
+  const userId = (res.locals.user as { sub: string }).sub;
+  try {
+    const oauth = await getGoogleClient(userId); const token = oauth?.credentials.refresh_token;
+    if (token) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) }).catch(() => undefined);
+    await pool!.query("DELETE FROM integrations WHERE user_id=$1 AND provider='google'", [userId]); res.status(204).end();
+  } catch { res.status(500).json({ error: 'No se pudo desconectar Google.' }); }
+});
+app.get('/api/integrations/google/gsc/sites', requireUser, requirePaidPlan, async (_req, res) => {
+  try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const data = await google.searchconsole({ version: 'v1', auth: oauth }).sites.list(); res.json({ sites: data.data.siteEntry || [] }); }
+  catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Search Console.' }); }
+});
+app.post('/api/integrations/google/gsc/query', requireUser, requirePaidPlan, async (req, res) => {
+  const parsed = z.object({ siteUrl: z.string().max(500).refine((value) => value.startsWith('sc-domain:') || /^https:\/\//.test(value)), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date'])).max(2).default(['query']) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Propiedad, rango de fechas y dimensiones no válidos.' });
+  try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const { siteUrl, ...body } = parsed.data; const result = await google.searchconsole({ version: 'v1', auth: oauth }).searchanalytics.query({ siteUrl, requestBody: body }); res.json({ rows: result.data.rows || [], retrievedAt: new Date().toISOString(), source: 'Google Search Console' }); }
+  catch { res.status(502).json({ error: 'No se pudieron consultar los datos de Search Console.' }); }
+});
+app.get('/api/integrations/google/ga/accounts', requireUser, requirePaidPlan, async (_req, res) => {
+  try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsadmin({ version: 'v1beta', auth: oauth }).accountSummaries.list({ pageSize: 100 }); res.json({ accounts: result.data.accountSummaries || [] }); }
+  catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Analytics.' }); }
+});
+app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, async (req, res) => {
+  const parsed = z.object({ propertyId: z.string().regex(/^properties\/\d+$/), startDate: z.string().max(30), endDate: z.string().max(30), dimensions: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).max(4).default(['date']), metrics: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).min(1).max(5).default(['activeUsers']) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Propiedad y periodo de Analytics no válidos.' });
+  try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsdata({ version: 'v1beta', auth: oauth }).properties.runReport({ property: parsed.data.propertyId, requestBody: { dateRanges: [{ startDate: parsed.data.startDate, endDate: parsed.data.endDate }], dimensions: parsed.data.dimensions.map((name) => ({ name })), metrics: parsed.data.metrics.map((name) => ({ name })), limit: '1000' } }); res.json({ report: result.data, retrievedAt: new Date().toISOString(), source: 'Google Analytics 4' }); }
+  catch { res.status(502).json({ error: 'No se pudo consultar Google Analytics.' }); }
+});
+
+app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(error);
+  console.error('Unhandled API error', error instanceof Error ? error.name : 'unknown');
+  res.status(500).json({ error: 'Error interno del servidor.' });
+});
+
+if (!process.env.VERCEL) app.listen(PORT, () => console.log(`Business X-Ray API listening on http://localhost:${PORT}`));
+export default app;

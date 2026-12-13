@@ -1,11 +1,40 @@
 {
   "name": "business-x-ray",
   "private": true,
+  "type": "module",
   "version": "0.1.0",
-  "workspaces": ["apps/web"],
+  "workspaces": [
+    "apps/web"
+  ],
   "scripts": {
-    "dev": "npm run dev --workspace @business-x-ray/web",
+    "dev": "concurrently -n web,api -c cyan,magenta \"npm run dev --workspace @business-x-ray/web\" \"tsx watch api/server.ts\"",
+    "dev:web": "npm run dev --workspace @business-x-ray/web",
+    "dev:api": "tsx watch api/server.ts",
     "build": "npm run build --workspace @business-x-ray/web",
-    "preview": "npm run preview --workspace @business-x-ray/web"
+    "preview": "npm run preview --workspace @business-x-ray/web",
+    "test": "node --test apps/web/src/server/*.test.mjs",
+    "db:init": "tsx scripts/init-db.ts",
+    "db:local": "docker compose up -d postgres && npm run db:init",
+    "start": "tsx api/server.ts",
+    "start:standalone": "npm run build && node apps/web/src/server/standalone.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.2.3",
+    "express": "^5.3.0",
+    "googleapis": "^191.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/pg": "^8.16.0",
+    "concurrently": "^9.2.5",
+    "tsx": "^4.23.16"
   }
 }

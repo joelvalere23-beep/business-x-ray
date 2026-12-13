@@ -1,0 +1,216 @@
+import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import net from 'node:net';
+import https from 'node:https';
+import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
+
+const MAX_BYTES = 1_000_000;
+const TIMEOUT_MS = 12_000;
+const MAX_REDIRECTS = 4;
+const hits = new Map();
+const block = (message, status = 400) => Object.assign(new Error(message), { status });
+
+function ipv4Private(ip) {
+  const p = ip.split('.').map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = p;
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 0 && c === 113);
+}
+function publicAddress(ip) {
+  if (net.isIPv4(ip)) return !ipv4Private(ip);
+  if (!net.isIPv6(ip)) return false;
+  const value = ip.toLowerCase().split('%')[0];
+  if (value.startsWith('::ffff:')) return publicAddress(value.slice(7));
+  // Only global-unicast IPv6. Exclude documentation, benchmarking and special-purpose prefixes.
+  if (!/^[23]/.test(value) || value.startsWith('2001:db8:') || value.startsWith('2001:2:') || value.startsWith('2001:10:') || value.startsWith('2002:') || value.startsWith('3fff:')) return false;
+  return true;
+}
+function rateLimit(req) {
+  const key = String(req.ip || req.socket?.remoteAddress || 'local');
+  const now = Date.now(); const prior = hits.get(key) || [];
+  const fresh = prior.filter((time) => now - time < 60_000);
+  if (fresh.length >= 8) throw block('Has alcanzado el límite temporal de análisis. Inténtalo en un minuto.', 429);
+  fresh.push(now); hits.set(key, fresh);
+  if (hits.size > 2_000) for (const [ip, times] of hits) if (!times.some((time) => now - time < 60_000)) hits.delete(ip);
+}
+function decode(text) {
+  return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (whole, entity) => {
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    if (entity[0] !== '#') return named[entity.toLowerCase()] ?? whole;
+    const number = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+    return Number.isInteger(number) && number > 0 && number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff) ? String.fromCodePoint(number) : whole;
+  });
+}
+function cleanHtml(html) { return html.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' '); }
+function text(value = '') { return decode(value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()); }
+function attr(tag, name) { const found = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')); return decode(found?.[1] ?? found?.[2] ?? found?.[3] ?? ''); }
+function getTag(html, name, key, value) {
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
+  const found = tags.find((tag) => attr(tag, key).toLowerCase() === value);
+  return found ? attr(found, 'content') : '';
+}
+function extract(html, source) {
+  const visible = cleanHtml(html);
+  const title = text((visible.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '');
+  const description = getTag(visible, 'meta', 'name', 'description') || getTag(visible, 'meta', 'property', 'og:description');
+  const headings = [...visible.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/gi)].map((m) => text(m[1])).filter(Boolean).slice(0, 30);
+  const links = [...visible.matchAll(/<a\b[^>]*>/gi)].map(([tag]) => ({ href: attr(tag, 'href'), label: attr(tag, 'aria-label') || attr(tag, 'title') }));
+  const bodyText = text(visible).slice(0, 120_000);
+  const email = bodyText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || '';
+  const tel = links.find((link) => /^tel:/i.test(link.href))?.href || '';
+  const contact = links.find((link) => /contact|contacto|kontakt/i.test(`${link.href} ${link.label}`));
+  const cta = links.find((link) => /contact|contacto|book|booking|reserv|quote|cotiz|shop|buy|compr|agenda|call|llamar/i.test(`${link.label} ${link.href}`));
+  const viewport = /<meta\b[^>]*name=["']viewport["']/i.test(visible);
+  const jsonLdRaw = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)].slice(0, 5).map((m) => text(m[1]));
+  const jsonLd = jsonLdRaw.some((raw) => /Organization|LocalBusiness|Product|Service|WebSite/i.test(raw));
+  const canonical = /<link\b[^>]*rel=["'][^"']*canonical/i.test(visible);
+  const openGraph = /<meta\b[^>]*property=["']og:(title|description|image)["']/i.test(visible);
+  const robotsIndex = !/<meta\b[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex/i.test(visible);
+  const h1Count = [...visible.matchAll(/<h1\b/gi)].length;
+  const images = [...visible.matchAll(/<img\b[^>]*>/gi)].map(([tag]) => tag);
+  const imagesMissingAlt = images.filter((tag) => !/\balt\s*=\s*["'][^"']+/i.test(tag)).length;
+  const socialLinks = links.filter((link) => /instagram\.com|facebook\.com|tiktok\.com|linkedin\.com|youtube\.com/i.test(link.href));
+  const hasAddress = /\b(calle|calle\s|avenida|av\.|street|road|straße|strasse|postal|c\.p\.|\d{5})\b/i.test(bodyText);
+  const hasHours = /\b(horario|horarios|opening hours|openinghours|lunes|martes|miércoles|miercoles|monday|tuesday)\b/i.test(bodyText);
+  const checks = [
+    ['SEO', 'Título de página', Boolean(title), title, 'Añade un título único que describa el negocio, el servicio y la localidad.'],
+    ['SEO', 'Descripción para buscadores', Boolean(description), description, 'Escribe una descripción específica con servicio, zona y una razón para elegirte.'],
+    ['Contenido', 'Encabezados de contenido', headings.length > 0, headings.slice(0, 5).join(' · '), 'Organiza la página con encabezados claros: servicio principal, beneficios y siguiente paso.'],
+    ['Contenido', 'Un encabezado principal (H1)', h1Count === 1, `${h1Count} encabezados H1 detectados`, 'Usa un único H1 que explique claramente qué ofrece el negocio.'],
+    ['Móvil', 'Diseño adaptable (meta viewport)', viewport, viewport ? 'Etiqueta viewport presente' : '', 'Añade la etiqueta viewport y revisa el contenido en móvil.'],
+    ['Conversión', 'Canal de contacto visible', Boolean(contact || email || tel), [contact?.href, email, tel].filter(Boolean).join(' · '), 'Pon un canal de contacto fácil de encontrar y comprueba que funcione.'],
+    ['Conversión', 'Llamada a la acción', Boolean(cta), cta ? `${cta.label || 'Enlace'} → ${cta.href}` : '', 'Añade un botón directo para reservar, pedir presupuesto, llamar o comprar.'],
+    ['Confianza local', 'Dirección o zona de servicio', hasAddress, hasAddress ? 'Se detectó texto que podría ser dirección o código postal' : '', 'Muestra la localidad o zona atendida; confirma que coincide con la ficha pública del negocio.'],
+    ['Confianza local', 'Horarios publicados', hasHours, hasHours ? 'Se detectó texto relacionado con horarios' : '', 'Publica horarios vigentes y mantenlos iguales en la web y en las fichas del negocio.'],
+    ['Confianza', 'Enlaces a perfiles sociales', socialLinks.length > 0, socialLinks.slice(0, 4).map((item) => item.href).join(' · '), 'Enlaza perfiles oficiales activos para que el cliente pueda verificar la marca.'],
+    ['SEO técnico', 'URL canónica', canonical, canonical ? 'Etiqueta canonical presente' : '', 'Define una URL canónica para evitar versiones duplicadas de la página.'],
+    ['Compartir', 'Metadatos Open Graph', openGraph, openGraph ? 'Metadatos Open Graph detectados' : '', 'Añade título, descripción e imagen Open Graph para que el enlace se comparta bien.'],
+    ['SEO técnico', 'Indexación permitida', robotsIndex, robotsIndex ? 'No se detectó una directiva noindex en esta página' : 'Se detectó noindex', 'Revisa la directiva noindex y confirma que quieras permitir la indexación de esta página.'],
+    ['Accesibilidad', 'Texto alternativo en imágenes', images.length === 0 || imagesMissingAlt === 0, images.length ? `${imagesMissingAlt} de ${images.length} imágenes sin texto alternativo detectable` : 'No se encontraron imágenes HTML', 'Añade texto alternativo útil a las imágenes informativas.'],
+    ['Datos estructurados', 'Datos estructurados del negocio', jsonLd, jsonLd ? 'JSON-LD con tipo de negocio detectado' : '', 'Añade datos estructurados LocalBusiness adecuados y valida nombre, dirección y horarios.'],
+  ];
+  const findings = checks.map(([category, titleText, present, evidence, recommendation], index) => ({ id: `signal-${index}`, category, title: titleText, status: present ? 'found' : 'missing', detail: present ? `Se detectó esta señal en el HTML recibido. Comprueba que el dato siga siendo correcto.` : `No se detectó esta señal en el HTML recibido. Esto no demuestra que falte en otras páginas o canales.`, recommendation, evidence: evidence || 'No se encontró evidencia textual.', url: source }));
+  const company = title?.split(/[|–—-]/)[0]?.trim() || new URL(source).hostname;
+  return { company, score: Math.round(findings.filter((item) => item.status === 'found').length / findings.length * 100), findings };
+}
+function safeUrl(input) {
+  if (typeof input !== 'string' || input.length > 2_048) throw block('Escribe una dirección HTTPS válida.');
+  let url; try { url = new URL(input); } catch { throw block('Escribe una dirección HTTPS válida.'); }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || (url.port && url.port !== '443')) throw block('Solo se permiten páginas públicas HTTPS en el puerto estándar.');
+  if (net.isIP(url.hostname)) throw block('Usa el nombre de dominio del sitio, no una dirección IP.');
+  url.hash = '';
+  return url;
+}
+async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_000) {
+  if (Date.now() >= deadline) throw block('Se agotó el tiempo disponible para analizar el sitio. Prueba con su página principal.', 504);
+  const resolved = await lookup(url.hostname, { all: true, verbatim: true }).catch(() => []);
+  if (!resolved.length) throw block('No se pudo resolver el dominio. Comprueba la dirección o inténtalo de nuevo más tarde.', 422);
+  // Pin the request to verified public addresses. If DNS returns a mixed public/private
+  // set, only public addresses are eligible, so the request cannot reach local services.
+  const addresses = resolved.filter(({ address }) => publicAddress(address));
+  if (!addresses.length) throw block('El dominio no apunta a una dirección pública que podamos consultar.', 422);
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, value) => { if (settled) return; settled = true; error ? reject(error) : resolve(value); };
+    const pinnedLookup = (_host, options, callback) => {
+      if (options?.all) callback(null, addresses);
+      else callback(null, addresses[0].address, addresses[0].family);
+    };
+    const req = https.request({ protocol: 'https:', hostname: url.hostname, port: 443, path: `${url.pathname}${url.search}`, method: 'GET', headers: { 'user-agent': 'BusinessXRay/0.1 (+public-page-audit)', accept: 'text/html,application/xhtml+xml;q=0.9', 'accept-encoding': 'identity' }, lookup: pinnedLookup }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        const location = res.headers.location;
+        res.resume();
+        if (!location) { finish(block(`El sitio respondió con HTTP ${res.statusCode} sin indicar la nueva dirección.`, 422)); return; }
+        if (redirectCount >= MAX_REDIRECTS) { finish(block('El sitio redirigió demasiadas veces. Prueba con la dirección final.', 422)); return; }
+        let next;
+        try { next = safeUrl(new URL(location, url).toString()); }
+        catch { finish(block('El sitio redirigió a una dirección HTTPS no admitida. Prueba con la dirección final.', 422)); return; }
+        req.setTimeout(0);
+        void requestHtml(next, redirectCount + 1, deadline).then((html) => finish(null, html), (error) => finish(error));
+        return;
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); finish(block(`El sitio respondió con HTTP ${res.statusCode}. Comprueba que la página sea pública.`, 422)); return; }
+      const type = String(res.headers['content-type'] || '').toLowerCase();
+      if (!type.includes('text/html') && !type.includes('application/xhtml+xml')) { res.resume(); finish(block('La dirección no devolvió una página HTML.', 422)); return; }
+      const chunks = []; let length = 0;
+      res.on('data', (chunk) => { length += chunk.length; if (length > MAX_BYTES) { res.destroy(); finish(block('La página supera el tamaño máximo permitido (1 MB).', 413)); } else chunks.push(chunk); });
+      res.on('end', () => {
+        try {
+          let buffer = Buffer.concat(chunks); const encoding = String(res.headers['content-encoding'] || 'identity').toLowerCase();
+          if (encoding === 'gzip') buffer = gunzipSync(buffer); else if (encoding === 'deflate') buffer = inflateSync(buffer); else if (encoding === 'br') buffer = brotliDecompressSync(buffer); else if (encoding !== 'identity') throw block('El sitio usa una compresión no admitida.', 422);
+          if (buffer.length > MAX_BYTES) throw block('La página descomprimida supera el tamaño máximo permitido (1 MB).', 413);
+          finish(null, buffer.toString('utf8'));
+        } catch (error) { finish(error); }
+      });
+      res.on('error', (error) => finish(error));
+    });
+    req.setTimeout(Math.max(1, Math.min(TIMEOUT_MS, deadline - Date.now())), () => req.destroy(block('El sitio tardó demasiado en responder.', 504)));
+    req.on('error', (error) => finish(error.status ? error : block('No se pudo consultar la página por HTTPS. Comprueba que sea pública y vuelve a intentarlo.', 422)));
+    req.end();
+  });
+}
+
+export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
+  rateLimit(request);
+  const target = safeUrl(input);
+  const deadline = Date.now() + 24_000;
+  const pageResults = [];
+  const homeHtml = await requestHtml(target, 0, deadline);
+  const home = extract(homeHtml, target.toString());
+  pageResults.push({ url: target.toString(), company: home.company, score: home.score, findings: home.findings });
+
+  const candidates = [];
+  const seen = new Set([target.href]);
+  for (const [tag] of homeHtml.matchAll(/<a\b[^>]*>/gi)) {
+    try {
+      const candidate = safeUrl(new URL(attr(tag, 'href'), target).toString());
+      const path = `${candidate.pathname}${candidate.search}`;
+      if (candidate.hostname === target.hostname && !seen.has(candidate.href) && !/\.(pdf|jpg|jpeg|png|gif|webp|zip|doc|docx|xls|xlsx)$/i.test(path)) {
+        seen.add(candidate.href);
+        candidates.push(candidate);
+        if (candidates.length === 4) break;
+      }
+    } catch { /* Ignore external, unsafe, or malformed links. */ }
+  }
+  const secondary = await Promise.all(candidates.map(async (candidate) => {
+    try {
+      const html = await requestHtml(candidate, 0, deadline);
+      const result = extract(html, candidate.toString());
+      return { url: candidate.toString(), company: result.company, score: result.score, findings: result.findings };
+    } catch { return null; }
+  }));
+  pageResults.push(...secondary.filter(Boolean));
+  const skippedPages = secondary.filter((page) => page === null).length;
+
+  const findingsById = new Map();
+  for (const page of pageResults) {
+    for (const finding of page.findings) {
+      const existing = findingsById.get(finding.id);
+      if (!existing) findingsById.set(finding.id, { ...finding });
+      else if (finding.status === 'found') {
+        existing.status = 'found';
+        existing.detail = finding.detail;
+        existing.evidence = finding.evidence;
+        existing.url = finding.url;
+      }
+    }
+  }
+
+  const findings = [...findingsById.values()];
+  const score = findings.length ? Math.round(findings.filter((finding) => finding.status === 'found').length / findings.length * 100) : 0;
+  const company = pageResults.length ? pageResults[0].company || target.hostname : target.hostname;
+  const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores.', 'La detección puede omitir datos renderizados por JavaScript; verifica cada hallazgo antes de actuar.'];
+  if (skippedPages) limitations.unshift(`${skippedPages} página(s) interna(s) no respondieron y no se incluyeron.`);
+  return { id: randomUUID(), company, score, findings, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5).`, limitations, pages: pageResults.map((page) => page.url) };
+}
+export async function analyzeRequest(req, res) {
+  try {
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); res.statusCode = 405; res.end(JSON.stringify({ error: 'Método no permitido.' })); return; }
+    let input = req.body?.url;
+    if (!input && req.body && typeof req.body === 'string') { try { input = JSON.parse(req.body).url; } catch { throw block('El cuerpo debe ser JSON válido.'); } }
+    const report = await analyzeUrl(input, req);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.statusCode = 200; res.end(JSON.stringify(report));
+  } catch (error) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.statusCode = error.status || 502; res.end(JSON.stringify({ error: error.status ? error.message : 'No se pudo completar el análisis. Vuelve a intentarlo.' }));
+  }
+}

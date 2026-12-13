@@ -16,7 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "apps\web\node_modules\vite\bin\vite.js" (
+if not exist "node_modules" (
   echo Preparando dependencias del proyecto...
   call npm install
   if errorlevel 1 (
@@ -26,6 +26,6 @@ if not exist "apps\web\node_modules\vite\bin\vite.js" (
   )
 )
 
-start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process 'http://localhost:5173/'"
-call npm run dev --workspace @business-x-ray/web
+start "" powershell -NoProfile -WindowStyle Hidden -Command "$until=(Get-Date).AddMinutes(3); do { try { $health=Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:3000/api/health' -TimeoutSec 2; if ($health.StatusCode -eq 200) { Start-Process 'http://localhost:3000/'; exit } } catch {}; Start-Sleep -Seconds 2 } while ((Get-Date) -lt $until)"
+call npm run start:standalone
 pause

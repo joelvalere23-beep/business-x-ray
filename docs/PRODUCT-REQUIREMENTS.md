@@ -35,6 +35,15 @@ El informe debe incluir:
 - Interfaz preparada para traducciones, formatos regionales, monedas y zonas horarias.
 - Monetización prevista mediante suscripción; precios y límites pendientes.
 
+## Funcionalidad habilitada en la base comercial
+
+- Análisis real de una URL HTTPS, búsqueda opcional de ficha por Google Places (New) y datos privados de Google con OAuth de solo lectura y solo para suscripción Pro/Business activa.
+- Registro con verificación de correo, recuperación, sesiones revocables, informes en nube aislados por propietario, cuotas, exportación y borrado.
+- Suscripciones con Stripe Checkout/portal, actualización de estado por webhook y Stripe Tax.
+- Mercado piloto propuesto: España, microempresas de servicios, EUR. Precios de prueba: Gratis 3, Pro 30 por 19 EUR/mes, Business 150 por 49 EUR/mes.
+
+La implementación no sustituye la validación del mercado ni la configuración de credenciales de proveedores. Ver [COMMERCIAL-PILOT.md](COMMERCIAL-PILOT.md) y [GO-LIVE-CHECKLIST.md](GO-LIVE-CHECKLIST.md).
+
 ## No funcionales
 - Privacidad por diseño, control de acceso y minimización de datos.
 - Accesibilidad y diseño responsive.
@@ -56,4 +65,4 @@ El informe debe incluir:
 - El flujo se entiende en móvil y escritorio y permite cambiar idioma en la demo.
 
 ## Decisiones pendientes
-Segmento/sector piloto, países piloto, problemas priorizados, fuentes públicas, autenticación e historial, idiomas, presupuesto y precios/límites.
+Razón social y contacto de soporte/privacidad, validación de precios y segmento, presupuesto de APIs, documentos legales por jurisdicción, regiones de alojamiento/backup y autorizaciones de Google/Stripe.

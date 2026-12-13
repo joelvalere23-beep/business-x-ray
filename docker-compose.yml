@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: business_x_ray
+      POSTGRES_USER: business_x_ray
+      POSTGRES_PASSWORD: change-this-local-password
+    ports:
+      - "5432:5432"
+    volumes:
+      - business_x_ray_pg:/var/lib/postgresql/data
+
+volumes:
+  business_x_ray_pg:
