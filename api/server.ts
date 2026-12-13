@@ -8,10 +8,10 @@ import { Pool } from 'pg';
 import { google } from 'googleapis';
 import { z } from 'zod';
 import { analyzeRequest } from '../apps/web/src/server/analyze-site.mjs';
-import { sendTransactionalEmail } from '../integrations/email.ts';
-import { searchGooglePlaces } from '../integrations/places.ts';
-import { createGoogleOAuthClient, decryptRefreshToken, encryptRefreshToken } from '../integrations/google.ts';
-import { stripeRequest, verifyStripeSignature } from '../integrations/stripe.ts';
+import { sendTransactionalEmail } from '../integrations/email.js';
+import { searchGooglePlaces } from '../integrations/places.js';
+import { createGoogleOAuthClient, decryptRefreshToken, encryptRefreshToken } from '../integrations/google.js';
+import { stripeRequest, verifyStripeSignature } from '../integrations/stripe.js';
 
 const app = express();
 app.disable('x-powered-by');

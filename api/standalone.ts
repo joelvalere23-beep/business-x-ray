@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 process.env.VERCEL = '1';
-const { default: app } = await import('./server.ts');
+const { default: app } = await import('./server.js');
 const dist = resolve(fileURLToPath(new URL('../apps/web/dist/', import.meta.url)));
 
 app.use(express.static(dist, {
