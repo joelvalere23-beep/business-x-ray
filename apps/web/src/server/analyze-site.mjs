@@ -177,6 +177,39 @@ async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_00
   });
 }
 
+async function publicTextProbe(url, deadline) {
+  try { return await requestHtml(url, 0, deadline); } catch { return null; }
+}
+
+async function fetchPageSpeed(origin, deadline) {
+  try {
+    const endpoint = new URL('https://www.googleapis.com/pagespeedonline/v5/runPagespeed');
+    endpoint.searchParams.set('url', origin);
+    endpoint.searchParams.set('strategy', 'mobile');
+    endpoint.searchParams.set('category', 'performance');
+    endpoint.searchParams.set('category', 'seo');
+    if (process.env.GOOGLE_PAGESPEED_API_KEY) endpoint.searchParams.set('key', process.env.GOOGLE_PAGESPEED_API_KEY);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.min(18_000, deadline - Date.now())));
+    const response = await fetch(endpoint, { signal: controller.signal, headers: { accept: 'application/json' } });
+    clearTimeout(timeout);
+    if (!response.ok) return null;
+    const data = await response.json();
+    const lighthouse = data.lighthouseResult?.categories || {};
+    const audits = data.lighthouseResult?.audits || {};
+    return {
+      performance: lighthouse.performance?.score == null ? null : Math.round(lighthouse.performance.score * 100),
+      seo: lighthouse.seo?.score == null ? null : Math.round(lighthouse.seo.score * 100),
+      accessibility: lighthouse.accessibility?.score == null ? null : Math.round(lighthouse.accessibility.score * 100),
+      bestPractices: lighthouse['best-practices']?.score == null ? null : Math.round(lighthouse['best-practices'].score * 100),
+      lcp: audits['largest-contentful-paint']?.displayValue || null,
+      cls: audits['cumulative-layout-shift']?.displayValue || null,
+      inp: audits['interaction-to-next-paint']?.displayValue || null,
+      source: 'Google PageSpeed Insights'
+    };
+  } catch { return null; }
+}
+
 export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   rateLimit(request);
   const target = safeUrl(input);
@@ -226,6 +259,28 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const findings = [...findingsById.values()];
   const score = findings.length ? Math.round(findings.filter((finding) => finding.status === 'found').length / findings.length * 100) : 0;
   const company = pageResults.length ? pageResults[0].company || target.hostname : target.hostname;
+  const origin = `${target.protocol}//${target.hostname}`;
+  const [robotsHtml, sitemapHtml, pageSpeed] = await Promise.all([
+    publicTextProbe(safeUrl(`${origin}/robots.txt`), deadline),
+    publicTextProbe(safeUrl(`${origin}/sitemap.xml`), deadline),
+    fetchPageSpeed(origin, deadline)
+  ]);
+  const robots = robotsHtml == null ? 'No se pudo verificar robots.txt' : robotsHtml;
+  const sitemap = sitemapHtml == null ? 'No se pudo verificar sitemap.xml' : sitemapHtml;
+  const sitemapUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gi)].map((match) => decode(match[1].trim())).filter(Boolean).slice(0, 100);
+  const sitemapPresent = sitemapUrls.length > 0;
+  const robotsPresent = robots !== 'No se pudo verificar robots.txt';
+  const sitemapFinding = { id: 'source-sitemap', title: 'Sitemap XML', category: 'Descubrimiento', status: sitemapPresent ? 'found' : 'missing', detail: sitemapPresent ? `Se encontraron ${sitemapUrls.length} URL(s) declaradas en el sitemap público.` : 'No se pudo verificar un sitemap XML público.', evidence: sitemapPresent ? sitemapUrls.slice(0, 5).join(' · ') : 'Sin evidencia pública disponible.', recommendation: 'Publica un sitemap actualizado y enlázalo desde robots.txt.', url: `${origin}/sitemap.xml` };
+  const robotsFinding = { id: 'source-robots', title: 'robots.txt', category: 'Descubrimiento', status: robotsPresent ? 'found' : 'missing', detail: robotsPresent ? 'robots.txt respondió públicamente.' : 'No se pudo verificar robots.txt.', evidence: robotsPresent ? robots.slice(0, 800) : 'Sin evidencia pública disponible.', recommendation: 'Controla indexación y rutas sensibles desde robots.txt, sin bloquear recursos necesarios.', url: `${origin}/robots.txt` };
+  findings.push(sitemapFinding, robotsFinding);
+  if (pageSpeed) {
+    const pageSpeedFindings = [
+      { id: 'pagespeed-performance', title: 'PageSpeed performance', category: 'Rendimiento', status: pageSpeed.performance != null ? 'found' : 'missing', detail: pageSpeed.performance == null ? 'No se pudo obtener performance.' : `Puntuación Lighthouse: ${pageSpeed.performance}/100`, evidence: pageSpeed.performance == null ? 'Sin evidencia externa' : `${pageSpeed.performance}/100`, recommendation: 'Optimiza LCP, CLS e INP según los datos Lighthouse.', url: origin },
+      { id: 'pagespeed-seo', title: 'PageSpeed SEO', category: 'SEO técnico', status: pageSpeed.seo != null ? 'found' : 'missing', detail: pageSpeed.seo == null ? 'No se pudo obtener SEO.' : `Puntuación Lighthouse SEO: ${pageSpeed.seo}/100`, evidence: pageSpeed.seo == null ? 'Sin evidencia externa' : `${pageSpeed.seo}/100`, recommendation: 'Corrige los diagnósticos SEO que PageSpeed marque como alto impacto.', url: origin },
+      { id: 'pagespeed-core-web-vitals', title: 'Core Web Vitals', category: 'Rendimiento', status: pageSpeed.lcp || pageSpeed.cls || pageSpeed.inp ? 'found' : 'missing', detail: 'Métricas públicas agregadas por Google PageSpeed.', evidence: [pageSpeed.lcp ? `LCP ${pageSpeed.lcp}` : null, pageSpeed.cls ? `CLS ${pageSpeed.cls}` : null, pageSpeed.inp ? `INP ${pageSpeed.inp}` : null].filter(Boolean).join(' · ') || 'Sin métricas disponibles', recommendation: 'Reduce carga visual, desplazamientos y latencia de interacción.', url: origin }
+    ];
+    findings.push(...pageSpeedFindings);
+  }
   const categoryScores = {};
   for (const finding of findings) {
     const category = finding.category || 'General';
@@ -240,7 +295,7 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
 
   const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores.', 'La detección puede omitir datos renderizados por JavaScript; verifica cada hallazgo antes de actuar.'];
   if (skippedPages) limitations.unshift(`${skippedPages} página(s) interna(s) no respondieron y no se incluyeron.`);
-  return { id: randomUUID(), company, score, executive, findings, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5).`, limitations, pages: pageResults.map((page) => page.url) };
+  return { id: randomUUID(), company, score, executive, findings, sources: { sitemap: sitemapPresent ? sitemapUrls : [], robots: robotsPresent, pageSpeed }, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5), robots, sitemap y PageSpeed cuando estén disponibles.`, limitations, pages: pageResults.map((page) => page.url) };
 }
 export async function analyzeRequest(req, res) {
   try {

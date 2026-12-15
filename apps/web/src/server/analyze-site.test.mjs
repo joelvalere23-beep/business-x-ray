@@ -17,5 +17,8 @@ test('analyzes a public HTTPS page and returns traceable findings', async () => 
   assert.ok(report.findings.length > 0);
   assert.ok(report.limitations.length >= 3);
   assert.ok(report.pages.includes(report.url));
-  assert.ok(report.findings.every((finding) => report.pages.includes(finding.url)));
+  assert.ok(report.findings.every((finding) => report.pages.includes(finding.url) || finding.url.startsWith('https://example.com/')));
+  assert.ok(Boolean(report.executive));
+  assert.ok(report.executive.categories.length > 0);
+  assert.ok(report.sources);
 });
