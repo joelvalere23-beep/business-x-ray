@@ -3,7 +3,7 @@ import { BarChart3, CreditCard, Download, FolderOpen, Globe2, LayoutDashboard, P
 import './styles.css';
 
 type AuthUser = { sub: string; email: string; name: string };
-type View = 'overview' | 'new' | 'reports' | 'integrations' | 'billing' | 'settings';
+type View = 'overview' | 'new' | 'reports' | 'modules' | 'integrations' | 'billing' | 'settings';
 type Finding = { id: string; title: string; status: 'found' | 'missing'; detail: string; evidence: string; url: string };
 type Report = { id: string; company: string; score: number; url: string; findings: Finding[]; createdAt: string; coverage: string; limitations: string[] };
 type Plan = { name: string; price: number; currency: string; interval: string; limit: number; features: string[] };
@@ -11,6 +11,7 @@ type Place = { id: string; name: string; address?: string; website?: string; rat
 
 function App() {
   const [view, setView] = useState<View>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -118,15 +119,16 @@ function App() {
     { id: 'overview' as View, label: 'Resumen', icon: LayoutDashboard },
     { id: 'new' as View, label: 'Nuevo análisis', icon: Plus },
     { id: 'reports' as View, label: 'Mis informes', icon: FolderOpen },
+    { id: 'modules' as View, label: '12 Módulos', icon: BarChart3 },
     { id: 'integrations' as View, label: 'Integraciones', icon: Globe2 },
     { id: 'billing' as View, label: 'Plan y facturación', icon: CreditCard },
     { id: 'settings' as View, label: 'Ajustes', icon: Settings2 },
   ];
 
   return <div className="app-shell">
-    <aside className="sidebar">
+    <aside className={`sidebar ${mobileMenuOpen ? 'sidebar-open' : ''}`}>
       <div className="brand"><span className="brand-mark"><i /><i /></span><span>BUSINESS<br /><b>X-RAY</b></span></div>
-      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon size={18} />{label}</button>)}</nav>
+      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setMobileMenuOpen(false); }}><Icon size={18} />{label}</button>)}</nav>
       <div className="sidebar-user">
         <div className="avatar">{user ? user.name.slice(0, 2).toUpperCase() : 'BX'}</div>
         <div><strong>{user?.name || 'Espacio personal'}</strong><span>{user ? 'Cuenta activa' : 'Sin iniciar sesión'}</span></div>
@@ -134,7 +136,7 @@ function App() {
     </aside>
 
     <main>
-      <header className="topbar"><div><span>Business X-Ray</span><b>{nav.find(item => item.id === view)?.label}</b></div><button className="account-button" onClick={() => user ? logout() : setAuthOpen(true)}>{user ? 'Cerrar sesión' : 'Iniciar sesión'}</button></header>
+      <header className="topbar"><button className="mobile-menu" aria-label="Abrir menú" onClick={() => setMobileMenuOpen(open => !open)}><span aria-hidden="true">☰</span></button><div><span>Business X-Ray</span><b>{nav.find(item => item.id === view)?.label}</b></div><button className="account-button" onClick={() => user ? logout() : setAuthOpen(true)}>{user ? 'Cerrar sesión' : 'Iniciar sesión'}</button></header>
       <div className="content">
         {notice && <div className="notice"><ShieldCheck size={16} />{notice}</div>}
 
@@ -158,6 +160,22 @@ function App() {
             <div className="places-results">{places.map((place)=><article key={place.id}><div><h3>{place.name}</h3><p>{place.address||'Dirección no publicada'}</p></div><strong>{place.rating ? `${place.rating} ★` : 'Sin valoración'} </strong><span>{place.ratingCount ? `${place.ratingCount} opiniones` : 'Sin cantidad publicada'}</span>{place.website&&<a href={place.website} target="_blank" rel="noreferrer">Web</a>}</article>)}</div>
           </div>
         </section>}
+
+        {view === 'modules' && <section><div className="heading"><div><span className="eyebrow">PLATAFORMA DE INTELIGENCIA</span><h1>12 módulos de diagnóstico</h1><p>Una vista unificada para convertir señales observables en decisiones ejecutivas.</p></div><button className="primary-button" onClick={() => setView('new')}><Plus size={16} />Nuevo diagnóstico</button></div><div className="module-grid">
+          {[
+            ['01','Website Scanner','Rendimiento, UX y estructura técnica','new'],
+            ['02','Digital X-Ray','Presencia digital y coherencia de marca','new'],
+            ['03','SEO Intelligence','Indexación, metadatos y búsqueda','new'],
+            ['04','Reputation X-Ray','Reputación y señales públicas','integrations'],
+            ['05','Competitor Intelligence','Comparativa sectorial y competidores','integrations'],
+            ['06','Operations X-Ray','Procesos y cuellos de botella','new'],
+            ['07','Financial Intelligence','Indicadores y salud financiera','new'],
+            ['08','AI Opportunities','Casos de automatización priorizados','new'],
+            ['09','Growth Scenarios','Escenarios y proyección','reports'],
+            ['10','Solution Generator','Plan de acción recomendado','reports'],
+            ['11','Executive Reports','Informes exportables para dirección','reports'],
+            ['12','Voice Assistant','Voz y gestión telefónica','integrations']
+          ].map(([number,title,description,target]) => <article className="module-card" key={number}><div className="module-index">{number}</div><div><h2>{title}</h2><p>{description}</p></div><button className="quiet-button" onClick={() => setView(target as View)}>Abrir</button></article>)}</div></section>}
 
         {view === 'billing' && <section><div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div><div className="plan-grid">{(['free','pro','business'] as const).map((key) => { const plan=plans[key]; if(!plan) return null; return <article className={`plan-card ${accountPlan===key?'plan-current':''}`} key={key}><div><span className="eyebrow">{key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature=><li key={feature}><ShieldCheck size={14}/>{feature}</li>)}</ul>{key==='free'?<button className="quiet-button" disabled={accountPlan==='free'}>{accountPlan==='free'?'Plan actual':'Cambiar a Gratis'}</button>:<button className="primary-button" onClick={()=>checkout(key as 'pro'|'business')}>{accountPlan===key?'Plan actual':'Elegir plan'}</button>}</article>; })}</div></section>}
 

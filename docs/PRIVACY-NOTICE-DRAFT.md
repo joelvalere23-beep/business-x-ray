@@ -2,7 +2,9 @@
 
 > **No publicar este borrador como aviso legal definitivo.** Antes del lanzamiento, reemplaza cada campo entre corchetes, confirma los proveedores realmente contratados, establece las bases legales aplicables y solicita revisión de un abogado de privacidad para cada país atendido.
 
-**Responsable:** [razón social], [domicilio], [correo de privacidad], [NIF/registro]. **Última actualización:** [fecha].
+**Responsable:** pendiente de razón social y datos registrales definitivos. **Sitio:** businessxray.es. **Correo de privacidad:** pendiente de crear una dirección dedicada. **Última actualización:** 15 de diciembre de 2026.
+
+**Borrador operativo:** no publicar hasta completar razón social, domicilio, NIF/registro, correo de privacidad, jurisdicción y revisión legal.
 
 ## Qué datos se procesan
 
@@ -33,7 +35,7 @@ El responsable debe confirmar con asesoría la base jurídica aplicable. Pueden 
 
 ## Destinatarios y transferencias
 
-Completar con los proveedores y regiones reales usados en producción: hosting/API [proveedor y región], PostgreSQL [proveedor y región], correo Resend, pagos Stripe, Google Places, Google OAuth/Search Console/Analytics. Verifica contratos de encargado, mecanismos de transferencia internacional, países de almacenamiento y cualquier registro de IP retenido por infraestructura.
+Proveedores actuales identificados: Vercel (hosting/API), Neon Postgres (base de datos), Resend (correo transaccional), Stripe (pagos y suscripciones), Google OAuth/Analytics/Search Console/Places (integraciones opcionales) y Hostinger (registro/DNS). Debe confirmarse la región de ejecución y contratos de encargado, transferencia internacional y retención de registros antes del lanzamiento comercial.
 
 ## Derechos, contacto y reclamaciones
 

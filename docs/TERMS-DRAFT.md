@@ -2,7 +2,7 @@
 
 > **Borrador operativo, no asesoría legal ni documento listo para publicar.** Completa los campos entre corchetes, fija ley y jurisdicción, e incorpora revisión legal para cada país antes de aceptar pagos.
 
-**Proveedor:** [razón social, domicilio, NIF/registro y correo de contacto]. **Versión:** [fecha].
+**Proveedor:** pendiente de razón social y datos registrales definitivos. **Sitio:** businessxray.es. **Versión:** borrador del 15 de diciembre de 2026. **Correo de soporte/legal:** pendiente de asignar antes de publicar.
 
 ## Servicio y límites
 
@@ -26,7 +26,7 @@ El usuario conserva los derechos sobre la información que aporta y debe tener a
 
 ## Resolución de disputas
 
-Completar con ley, jurisdicción, entidad de resolución alternativa y autoridad de consumo aplicables a [mercado], sin limitar derechos imperativos del consumidor.
+Antes de cobrar a consumidores, completar ley y jurisdicción aplicables, entidad de resolución alternativa, autoridad de consumo y ejercicio del desistimiento conforme al mercado que se atienda. No limitar derechos imperativos del consumidor.
 
 ## Contacto y cambios
 
