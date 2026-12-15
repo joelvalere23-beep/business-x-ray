@@ -72,6 +72,23 @@ function extract(html, source) {
   const socialLinks = links.filter((link) => /instagram\.com|facebook\.com|tiktok\.com|linkedin\.com|youtube\.com/i.test(link.href));
   const hasAddress = /\b(calle|calle\s|avenida|av\.|street|road|straße|strasse|postal|c\.p\.|\d{5})\b/i.test(bodyText);
   const hasHours = /\b(horario|horarios|opening hours|openinghours|lunes|martes|miércoles|miercoles|monday|tuesday)\b/i.test(bodyText);
+  const forms = visible.match(/<form\b/gi)?.length || 0;
+  let internalHostname = '';
+  try { internalHostname = new URL(source).hostname.toLowerCase(); } catch { internalHostname = ''; }
+  const internalLinks = links.filter((link) => {
+    if (!link.href) return false;
+    if (!/^https?:/i.test(link.href)) return true;
+    try { return new URL(link.href, source).hostname.toLowerCase() === internalHostname; } catch { return false; }
+  }).length;
+  const whatsapp = links.some((link) => /wa\.me|whatsapp/i.test(link.href));
+  const language = (html.match(/<html\b[^>]*lang=["']([^"']+)/i) || [])[1] || '';
+  const analyticsTags = /googletagmanager|gtag\(|google-analytics|clarity\.ms|analytics\.js|hotjar/i.test(html);
+  const scriptCount = (html.match(/<script\b/gi) || []).length;
+  const styleCount = (html.match(/<style\b|<link\b[^>]*stylesheet/gi) || []).length;
+  const lazyImages = (html.match(/<img\b[^>]*loading=["']lazy["']/gi) || []).length;
+  const favicon = /<link\b[^>]*rel=["'][^"']*(icon|shortcut)[^"']*["']/i.test(html);
+  const structuredAction = /LoginAction|ReserveAction|BuyAction|ScheduleAction|SearchAction/i.test(html);
+
   const checks = [
     ['SEO', 'Título de página', Boolean(title), title, 'Añade un título único que describa el negocio, el servicio y la localidad.'],
     ['SEO', 'Descripción para buscadores', Boolean(description), description, 'Escribe una descripción específica con servicio, zona y una razón para elegirte.'],
@@ -88,6 +105,16 @@ function extract(html, source) {
     ['SEO técnico', 'Indexación permitida', robotsIndex, robotsIndex ? 'No se detectó una directiva noindex en esta página' : 'Se detectó noindex', 'Revisa la directiva noindex y confirma que quieras permitir la indexación de esta página.'],
     ['Accesibilidad', 'Texto alternativo en imágenes', images.length === 0 || imagesMissingAlt === 0, images.length ? `${imagesMissingAlt} de ${images.length} imágenes sin texto alternativo detectable` : 'No se encontraron imágenes HTML', 'Añade texto alternativo útil a las imágenes informativas.'],
     ['Datos estructurados', 'Datos estructurados del negocio', jsonLd, jsonLd ? 'JSON-LD con tipo de negocio detectado' : '', 'Añade datos estructurados LocalBusiness adecuados y valida nombre, dirección y horarios.'],
+    ['Conversión', 'Formularios de contacto o reserva', forms > 0, `${forms} formulario(s) detectado(s)`, 'Conecta formularios a un CRM o a una bandeja revisada y confirma medición de envíos.'],
+    ['Conversión', 'WhatsApp o mensajería directa', whatsapp, whatsapp ? 'Se detectó un enlace de WhatsApp o mensajería directa' : '', 'Añade una vía de mensajería directa si encaja con el proceso comercial.'],
+    ['Contenido', 'Idioma declarado', Boolean(language), language ? `Idioma declarado: ${language}` : '', 'Declara lang en el HTML y usa la configuración de idioma correcta.'],
+    ['Contenido', 'Navegación interna útil', internalLinks >= 3, `${internalLinks} enlace(s) interno(s) detectado(s)`, 'Mejora la navegación hacia servicio, casos, contacto y páginas principales.'],
+    ['Analítica', 'Analítica o Tag Manager visible', analyticsTags, analyticsTags ? 'Google Analytics, Tag Manager u otro script analítico visible' : '', 'Verifica si la medición está activa y si las conversiones están configuradas.'],
+    ['Rendimiento', 'Carga de scripts bajo control', scriptCount <= 20, `${scriptCount} scripts detectados`, 'Reduce scripts bloqueantes y elimina etiquetas no utilizadas.'],
+    ['Rendimiento', 'Estilos bajo control', styleCount <= 12, `${styleCount} hojas o bloques de estilo detectados`, 'Revisa duplicados y archivos CSS no utilizados.'],
+    ['Rendimiento', 'Imágenes diferidas', lazyImages > 0 || images.length === 0, images.length ? `${lazyImages}/${images.length} imágenes usan carga diferida` : 'No se encontraron imágenes HTML', 'Aplica carga diferida a imágenes no críticas y formatos modernos.'],
+    ['Marca', 'Favicon definido', favicon, favicon ? 'Favicon detectado' : '', 'Define favicon y iconos para mejorar reconocimiento de marca.'],
+    ['Acciones', 'Acción estructurada detectable', structuredAction, structuredAction ? 'Se detectó una acción estructurada posible' : '', 'Añade acciones estructuradas verificadas solo si representan funciones reales.'],
   ];
   const findings = checks.map(([category, titleText, present, evidence, recommendation], index) => ({ id: `signal-${index}`, category, title: titleText, status: present ? 'found' : 'missing', detail: present ? `Se detectó esta señal en el HTML recibido. Comprueba que el dato siga siendo correcto.` : `No se detectó esta señal en el HTML recibido. Esto no demuestra que falte en otras páginas o canales.`, recommendation, evidence: evidence || 'No se encontró evidencia textual.', url: source }));
   const company = title?.split(/[|–—-]/)[0]?.trim() || new URL(source).hostname;
@@ -199,9 +226,21 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const findings = [...findingsById.values()];
   const score = findings.length ? Math.round(findings.filter((finding) => finding.status === 'found').length / findings.length * 100) : 0;
   const company = pageResults.length ? pageResults[0].company || target.hostname : target.hostname;
+  const categoryScores = {};
+  for (const finding of findings) {
+    const category = finding.category || 'General';
+    categoryScores[category] ||= { found: 0, total: 0 };
+    categoryScores[category].total += 1;
+    if (finding.status === 'found') categoryScores[category].found += 1;
+  }
+  const executiveCategories = Object.entries(categoryScores).map(([name, value]) => ({ name, score: Math.round(value.found / value.total * 100), found: value.found, total: value.total })).sort((a, b) => a.score - b.score);
+  const priorities = [...findings].filter((finding) => finding.status === 'missing').slice(0, 6).map((finding, index) => ({ rank: index + 1, title: finding.title, recommendation: finding.recommendation, category: finding.category }));
+  const opportunities = executiveCategories.filter((category) => category.score < 80).slice(0, 5).map((category) => ({ category: category.name, score: category.score, message: `Fortalecer ${category.name.toLowerCase()} puede mejorar la calidad y conversión del diagnóstico.` }));
+  const executive = { headline: score >= 80 ? 'La presencia pública tiene una base sólida con mejoras puntuales.' : score >= 55 ? 'La presencia pública es funcional, pero existen brechas comerciales y técnicas claras.' : 'La presencia pública presenta oportunidades prioritarias de mejora.' , categories: executiveCategories, priorities, opportunities, evidenceLevel: 'Public HTML / verified signals only' };
+
   const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores.', 'La detección puede omitir datos renderizados por JavaScript; verifica cada hallazgo antes de actuar.'];
   if (skippedPages) limitations.unshift(`${skippedPages} página(s) interna(s) no respondieron y no se incluyeron.`);
-  return { id: randomUUID(), company, score, findings, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5).`, limitations, pages: pageResults.map((page) => page.url) };
+  return { id: randomUUID(), company, score, executive, findings, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5).`, limitations, pages: pageResults.map((page) => page.url) };
 }
 export async function analyzeRequest(req, res) {
   try {
