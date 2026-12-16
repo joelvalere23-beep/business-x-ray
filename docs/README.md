@@ -23,6 +23,10 @@ Este índice organiza el proyecto para que cualquier persona pueda entender, rec
 - [Aviso de privacidad, borrador](PRIVACY-NOTICE-DRAFT.md)
 - [Condiciones, borrador](TERMS-DRAFT.md)
 
+## Vídeo
+
+- [Reproducir tutorial en la aplicación](https://www.businessxray.es/assets/business-x-ray-tutorial.mp4)
+
 ## Producción
 
 - Sitio público: https://www.businessxray.es

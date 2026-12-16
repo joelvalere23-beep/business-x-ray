@@ -49,7 +49,8 @@ El estado verificado, los pasos de publicación y los trabajos pendientes se man
 
 - [Centro de documentación](docs/README.md)
 - [Tutorial paso a paso](docs/TUTORIAL.md)
-- [Vídeo tutorial MP4](docs/assets/business-x-ray-tutorial.mp4)
+- [Vídeo tutorial público](https://www.businessxray.es/assets/business-x-ray-tutorial.mp4)
+- [Vídeo fuente en GitHub](docs/assets/business-x-ray-tutorial.mp4)
 - [Guion del vídeo](docs/TUTORIAL-VIDEO-SCRIPT.md)
 - [Historial de cambios](CHANGELOG.md)
 - [Diario de operaciones](docs/OPERATIONS-JOURNAL.md)
