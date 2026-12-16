@@ -47,7 +47,7 @@ function App() {
     else if (authResult === 'error') setNotice('No se pudo completar el acceso con el proveedor externo.');
     if (authResult) history.replaceState({}, '', window.location.pathname);
     fetch('/api/billing/plans').then(r => r.json()).then(d => setPlans(d.plans || {})).catch(() => setPlans({}));
-    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => {
+    fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => {
       setUser(d?.user || null);
       if (d?.plan) setAccountPlan(d.plan);
       if (d?.usage) setAccountUsage(d.usage);
@@ -63,7 +63,7 @@ function App() {
   }, []);
 
   const openModule = (number: string, title: string, description: string) => {
-    setSelectedModule({ number, title, description }); setView('module-detail'); setNotice('');
+    setReport(null); setSelectedModule({ number, title, description }); setView('module-detail'); setNotice('');
   };
 
   const runModuleAnalysis = async () => {
