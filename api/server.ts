@@ -7,7 +7,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import { google } from 'googleapis';
 import { z } from 'zod';
-import { analyzeRequest } from '../apps/web/src/server/analyze-site.mjs';
+import { analyzeRequest, analyzeUrl } from '../apps/web/src/server/analyze-site.mjs';
 import { sendTransactionalEmail } from '../integrations/email.js';
 import { searchGooglePlaces } from '../integrations/places.js';
 import { createGoogleOAuthClient, decryptRefreshToken, encryptRefreshToken } from '../integrations/google.js';
@@ -22,6 +22,7 @@ const JWT_SECRET = process.env.JWT_SECRET;
 const APP_URL = (process.env.APP_URL || `http://localhost:${process.env.VERCEL ? (process.env.PORT || 3000) : (process.env.PORT || 5173)}`).replace(/\/$/, '');
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true }, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 }) : null;
 const schemaReady = pool?.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name TEXT').catch((error) => { console.error('Database profile migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
+void pool?.query(`CREATE TABLE IF NOT EXISTS authorized_business_data (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, source TEXT NOT NULL, retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(user_id, kind))`).catch((error) => { console.error('Authorized data migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 const attempts = new Map<string, number[]>();
 const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before-deploy-8d7f0a2';
 const authSchema = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), name: z.string().trim().min(2).max(100).optional(), companyName: z.string().trim().max(150).optional() });
@@ -467,6 +468,43 @@ app.delete('/api/reports', requireUser, async (_req, res) => {
   try { await pool!.query('DELETE FROM reports WHERE user_id=$1', [userId]); res.status(204).end(); }
   catch { res.status(500).json({ error: 'No se pudieron eliminar los informes.' }); }
 });
+const MODULE_CATEGORIES: Record<string, { title: string; categories?: string[] }> = {
+  '01': { title: 'Rendimiento y estructura técnica', categories: ['Rendimiento','Móvil','Accesibilidad','SEO técnico','Acciones','Descubrimiento'] },
+  '02': { title: 'Presencia digital y coherencia de marca', categories: ['Compartir','Marca','Contenido','Confianza','Confianza local','Datos estructurados'] },
+  '03': { title: 'Indexación y buscadores', categories: ['SEO','SEO técnico','Descubrimiento','Contenido','Accesibilidad'] },
+  '04': { title: 'Reputación pública observable', categories: ['Confianza','Confianza local','Contenido','Marca','Conversión'] },
+  '05': { title: 'Comparativa pública de competidores', categories: ['Confianza local','Marca','Conversión','Confianza','Compartir'] },
+  '06': { title: 'Procesos y experiencia operativa', categories: ['Conversión','Acciones','Contenido','Móvil','Accesibilidad'] },
+  '07': { title: 'Datos financieros privados autorizados' },
+  '08': { title: 'Oportunidades de automatización', categories: ['Conversión','Analítica','Acciones','Contenido','Rendimiento'] },
+  '09': { title: 'Escenarios de crecimiento', categories: ['Conversión','SEO','SEO técnico','Descubrimiento','Confianza'] },
+  '10': { title: 'Plan de acción priorizado', categories: ['Conversión','SEO técnico','Rendimiento','Contenido','Confianza','Descubrimiento'] },
+  '11': { title: 'Informe ejecutivo completo' },
+  '12': { title: 'Voz y gestión telefónica' }
+};
+app.post('/api/analyze/module', async (req, res) => {
+  const parsed = z.object({ url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)), module: z.enum(['01','02','03','04','05','06','07','08','09','10','11','12']) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'URL HTTPS o módulo no válido.' });
+  try {
+    const full = await analyzeUrl(parsed.data.url, req);
+    const config = MODULE_CATEGORIES[parsed.data.module];
+    if (parsed.data.module === '07') {
+      return res.json({ ...full, score: 0, executive: { headline: 'Este módulo requiere datos financieros privados autorizados.', categories: [], priorities: [], opportunities: [], evidenceLevel: 'Datos privados no disponibles' }, findings: [], coverage: 'No se consultaron ventas, márgenes, caja ni estados financieros privados.', limitations: [...full.limitations, 'No hay datos financieros autorizados ni auditoría contable disponible.'] });
+    }
+    if (parsed.data.module === '12') {
+      return res.json({ ...full, score: 0, executive: { headline: 'Este módulo requiere una integración telefónica real.', categories: [], priorities: [], opportunities: [], evidenceLevel: 'Integración privada no configurada' }, findings: [], coverage: 'No se creó ni probó un asistente telefónico.', limitations: [...full.limitations, 'No hay proveedor de voz, teléfono ni transcripción configurados.'] });
+    }
+    let findings = config.categories ? full.findings.filter((finding: any) => config.categories!.includes(finding.category)) : full.findings;
+    if (parsed.data.module === '09') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 12);
+    if (parsed.data.module === '10') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 8);
+    const score = findings.length ? Math.round(findings.filter((finding: any) => finding.status === 'found').length / findings.length * 100) : 0;
+    const grouped: Record<string, { found: number; total: number }> = {};
+    for (const finding of findings) { const name = finding.category || 'General'; grouped[name] ||= { found: 0, total: 0 }; grouped[name].total++; if (finding.status === 'found') grouped[name].found++; }
+    const categories = Object.entries(grouped).map(([name, value]) => ({ name, score: Math.round(value.found / value.total * 100), found: value.found, total: value.total })).sort((a, b) => a.score - b.score);
+    const priorities = findings.filter((finding: any) => finding.status === 'missing').slice(0, 6).map((finding: any, index: number) => ({ rank: index + 1, title: finding.title, recommendation: finding.recommendation, category: finding.category }));
+    res.json({ ...full, score, findings, executive: { headline: `${config.title}. Resultado específico del módulo ${parsed.data.module}.`, categories, priorities, opportunities: priorities.map((priority: any) => ({ category: priority.category, score: 0, message: priority.recommendation })), evidenceLevel: 'Public HTML / module-filtered evidence' }, coverage: `Módulo ${parsed.data.module}: ${findings.length} señales relacionadas de hasta 5 páginas públicas.` });
+  } catch (error) { res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo ejecutar el módulo.' }); }
+});
 app.post('/api/analyze', async (req, res) => {
   if (pool && !(await distributedLimit(req, res, 'analyze', 8, 60))) return;
   const token = req.cookies?.session;
@@ -579,6 +617,22 @@ app.delete('/api/integrations/google', requireUser, async (_req, res) => {
     if (token) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) }).catch(() => undefined);
     await pool!.query("DELETE FROM integrations WHERE user_id=$1 AND provider='google'", [userId]); res.status(204).end();
   } catch { res.status(500).json({ error: 'No se pudo desconectar Google.' }); }
+});
+app.post('/api/business/authorized-data', requireUser, async (req, res) => {
+  const parsed = z.object({ kind: z.enum(['financial','sales','conversion','operations']), payload: z.record(z.string(), z.unknown()).refine((value) => Object.keys(value).length <= 200), source: z.string().trim().min(2).max(300) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Tipo de dato, contenido o fuente no válidos.' });
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    await pool!.query(`INSERT INTO authorized_business_data(user_id,kind,payload,source,retrieved_at) VALUES($1,$2,$3::jsonb,$4,NOW()) ON CONFLICT(user_id,kind) DO UPDATE SET payload=EXCLUDED.payload,source=EXCLUDED.source,retrieved_at=NOW()`, [userId, parsed.data.kind, JSON.stringify(parsed.data.payload), parsed.data.source]);
+    res.status(201).json({ saved: true, kind: parsed.data.kind, retrievedAt: new Date().toISOString(), source: parsed.data.source });
+  } catch { res.status(500).json({ error: 'No se pudieron guardar los datos autorizados.' }); }
+});
+app.get('/api/business/authorized-data', requireUser, async (_req, res) => {
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    const { rows } = await pool!.query('SELECT kind,payload,source,retrieved_at FROM authorized_business_data WHERE user_id=$1 ORDER BY retrieved_at DESC', [userId]);
+    res.json({ data: rows });
+  } catch { res.status(500).json({ error: 'No se pudieron consultar los datos autorizados.' }); }
 });
 app.get('/api/integrations/google/gsc/sites', requireUser, requirePaidPlan, async (_req, res) => {
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const data = await google.searchconsole({ version: 'v1', auth: oauth }).sites.list(); res.json({ sites: data.data.siteEntry || [] }); }

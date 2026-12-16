@@ -179,6 +179,32 @@ async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_00
   });
 }
 
+async function renderPublicPage(url, deadline) {
+  const resolved = await lookup(url.hostname, { all: true, verbatim: true }).catch(() => []);
+  if (!resolved.length || !resolved.some(({ address }) => publicAddress(address))) throw block('El dominio no apunta a una dirección pública.', 422);
+  try {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext({ userAgent: 'BusinessXRay/1.0 (+public-page-audit)' });
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        try {
+          const next = safeUrl(route.request().url());
+          if (next.hostname !== url.hostname) { route.abort(); return; }
+        } catch { route.abort(); return; }
+        route.continue();
+      });
+      await page.goto(url.toString(), { waitUntil: 'networkidle', timeout: Math.max(1, Math.min(12_000, deadline - Date.now())) });
+      await page.waitForTimeout(400);
+      return await page.content();
+    } finally { await browser.close(); }
+  } catch (error) {
+    if (error?.status) throw error;
+    return null;
+  }
+}
+
 async function publicTextProbe(url, deadline, contentKind) {
   try { return await requestHtml(url, 0, deadline, contentKind); } catch { return null; }
 }
@@ -217,7 +243,12 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const target = safeUrl(input);
   const deadline = Date.now() + 24_000;
   const pageResults = [];
-  const homeHtml = await requestHtml(target, 0, deadline);
+  let homeHtml = await requestHtml(target, 0, deadline);
+  const initialVisibleText = text(cleanHtml(homeHtml));
+  if (initialVisibleText.length < 500 || !/<h1\b/i.test(homeHtml)) {
+    const rendered = await renderPublicPage(target, deadline);
+    if (rendered) homeHtml = rendered;
+  }
   const home = extract(homeHtml, target.toString());
   pageResults.push({ url: target.toString(), company: home.company, score: home.score, findings: home.findings });
 
@@ -295,7 +326,7 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const opportunities = executiveCategories.filter((category) => category.score < 80).slice(0, 5).map((category) => ({ category: category.name, score: category.score, message: `Fortalecer ${category.name.toLowerCase()} puede mejorar la calidad y conversión del diagnóstico.` }));
   const executive = { headline: score >= 80 ? 'La presencia pública tiene una base sólida con mejoras puntuales.' : score >= 55 ? 'La presencia pública es funcional, pero existen brechas comerciales y técnicas claras.' : 'La presencia pública presenta oportunidades prioritarias de mejora.' , categories: executiveCategories, priorities, opportunities, evidenceLevel: 'Public HTML / verified signals only' };
 
-  const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores.', 'La detección puede omitir datos renderizados por JavaScript; verifica cada hallazgo antes de actuar.'];
+  const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores. Conecta fuentes autorizadas para ampliarlo.', 'La página se comprobó inicialmente por HTML y, cuando pareció incompleta, por Chromium real; puede haber datos cargados tras pagos, autenticación o consentimiento que no estén disponibles.'];
   if (skippedPages) limitations.unshift(`${skippedPages} página(s) interna(s) no respondieron y no se incluyeron.`);
   return { id: randomUUID(), company, score, executive, findings, sources: { sitemap: sitemapPresent ? sitemapUrls : [], robots: robotsPresent, pageSpeed }, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5), robots, sitemap y PageSpeed cuando estén disponibles.`, limitations, pages: pageResults.map((page) => page.url) };
 }

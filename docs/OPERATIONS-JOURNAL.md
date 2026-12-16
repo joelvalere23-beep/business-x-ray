@@ -19,6 +19,17 @@ Datos o secretos incluidos: ninguno
 ## 16 de diciembre de 2026
 
 ```text
+Cambio: módulos diferenciados, navegador Chromium real y datos privados conectados.
+Prueba ejecutada: npm test, npm run build y POST /api/analyze/module con example.com.
+Resultado: módulo 01 devolvió 10 señales relacionadas y categorías propias.
+Chromium: Playwright y Chromium instalados para páginas que requieren JavaScript, con reglas SSRF públicas.
+Privado: endpoints GSC/GA4 existentes; interfaz de propiedades y datos; reseñas públicas de Google Places; datos financieros autorizados por propietario.
+Pendiente real: Voice Assistant requiere proveedor telefónico, módulos financieros requieren importación verificada y GA4/GSC requieren propiedad y plan autorizados.
+Datos o secretos incluidos: ninguno.
+```
+
+
+```text
 Cambio: Google OAuth Sign-In y redirect URI de producción.
 Prueba ejecutada: inicio directo en https://www.businessxray.es/api/auth/google/start.
 Resultado: Google mostró el selector de cuentas y Business X-Ray completó el callback.

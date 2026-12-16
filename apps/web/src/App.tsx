@@ -4,7 +4,7 @@ import AuthPanel from './AuthPanel';
 import './styles.css';
 
 type AuthUser = { sub: string; email: string; name: string; companyName?: string };
-type View = 'overview' | 'new' | 'reports' | 'modules' | 'integrations' | 'billing' | 'settings';
+type View = 'overview' | 'new' | 'reports' | 'modules' | 'module-detail' | 'integrations' | 'billing' | 'settings';
 type Finding = { id: string; title: string; status: 'found' | 'missing'; detail: string; evidence: string; url: string };
 type ExecutiveCategory = { name: string; score: number; found: number; total: number };
 type ExecutivePriority = { rank: number; title: string; recommendation: string; category: string };
@@ -12,7 +12,8 @@ type ExecutiveOpportunity = { category: string; score: number; message: string }
 type ExecutiveSummary = { headline: string; categories: ExecutiveCategory[]; priorities: ExecutivePriority[]; opportunities: ExecutiveOpportunity[]; evidenceLevel: string };
 type Report = { id: string; company: string; score: number; url: string; findings: Finding[]; executive?: ExecutiveSummary; createdAt: string; coverage: string; limitations: string[] };
 type Plan = { name: string; price: number; currency: string; interval: string; limit: number; features: string[] };
-type Place = { id: string; name: string; address?: string; website?: string; rating?: number; ratingCount?: number; status?: string };
+type PlaceReview = { author?: string; rating?: number; text?: string; time?: string };
+type Place = { id: string; name: string; address?: string; website?: string; rating?: number; ratingCount?: number; status?: string; reviews?: PlaceReview[] };
 
 function App() {
   const [view, setView] = useState<View>('overview');
@@ -32,6 +33,12 @@ function App() {
   const [placeLocation, setPlaceLocation] = useState('');
   const [places, setPlaces] = useState<Place[]>([]);
   const [placesLoading, setPlacesLoading] = useState(false);
+  const [selectedModule, setSelectedModule] = useState<{number:string;title:string;description:string}|null>(null);
+  const [gscSites, setGscSites] = useState<Array<{ siteUrl: string; permissionLevel: string }>>([]);
+  const [gaAccounts, setGaAccounts] = useState<any[]>([]);
+  const [gscData, setGscData] = useState<any>(null);
+  const [gaData, setGaData] = useState<any>(null);
+  const [financialJson, setFinancialJson] = useState('{\n  "revenue": 0,\n  "costs": 0,\n  "margin": 0\n}');
 
   useEffect(() => {
     const authResult = new URLSearchParams(window.location.search).get('auth');
@@ -46,8 +53,30 @@ function App() {
       if (d?.usage) setAccountUsage(d.usage);
       if (d?.user) fetch('/api/reports').then(r => r.ok ? r.json() : null).then(saved => setSavedReports(saved?.reports || [])).catch(() => setSavedReports([]));
     }).catch(() => setUser(null));
-    fetch('/api/integrations/google/status').then(r => r.ok ? r.json() : null).then(d => setGoogleConnected(Boolean(d?.connected))).catch(() => setGoogleConnected(false));
+    fetch('/api/integrations/google/status').then(r => r.ok ? r.json() : null).then(d => {
+      setGoogleConnected(Boolean(d?.connected));
+      if (d?.connected) {
+        fetch('/api/integrations/google/gsc/sites').then(r => r.ok ? r.json() : null).then(sites => setGscSites(sites?.sites || [])).catch(() => setGscSites([]));
+        fetch('/api/integrations/google/ga/accounts').then(r => r.ok ? r.json() : null).then(accounts => setGaAccounts(accounts?.accounts || [])).catch(() => setGaAccounts([]));
+      }
+    }).catch(() => setGoogleConnected(false));
   }, []);
+
+  const openModule = (number: string, title: string, description: string) => {
+    setSelectedModule({ number, title, description }); setView('module-detail'); setNotice('');
+  };
+
+  const runModuleAnalysis = async () => {
+    if (!selectedModule) return;
+    setAnalyzing(true); setNotice('');
+    try {
+      const response = await fetch('/api/analyze/module', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: query.trim(), module: selectedModule.number }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo ejecutar el módulo');
+      setReport(data); setNotice(`${selectedModule.title} completado para ${data.company}.`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'No se pudo ejecutar el módulo'); }
+    finally { setAnalyzing(false); }
+  };
 
   const runAnalysis = async () => {
     setAnalyzing(true); setNotice('');
@@ -103,6 +132,28 @@ function App() {
     if (!response.ok) { setNotice(data.error || 'No se pudo iniciar el pago.'); return; }
     window.location.href = data.url;
   };
+  const loadGscData = async (siteUrl: string) => {
+    const end = new Date().toISOString().slice(0, 10);
+    const start = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const response = await fetch('/api/integrations/google/gsc/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ siteUrl, startDate: start, endDate: end, dimensions: ['query'] }) });
+    const data = await response.json(); if (!response.ok) throw new Error(data.error || 'No se pudieron cargar datos de Search Console'); setGscData(data);
+  };
+
+  const loadGaData = async (propertyId: string) => {
+    const end = new Date().toISOString().slice(0, 10);
+    const start = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const response = await fetch('/api/integrations/google/ga/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ propertyId, startDate: start, endDate: end, dimensions: ['date'], metrics: ['activeUsers','sessions','conversions'] }) });
+    const data = await response.json(); if (!response.ok) throw new Error(data.error || 'No se pudieron cargar datos de Analytics'); setGaData(data.report);
+  };
+
+  const saveFinancialData = async () => {
+    try {
+      const payload = JSON.parse(financialJson);
+      const response = await fetch('/api/business/authorized-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'financial', payload, source: 'Aportación del propietario verificada manualmente' }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || 'No se pudieron guardar los datos'); setNotice('Datos financieros autorizados guardados.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'JSON financiero no válido'); }
+  };
+
   const openBillingPortal = async () => {
     const response = await fetch('/api/billing/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
     const data = await response.json();
@@ -160,10 +211,11 @@ function App() {
         {view === 'integrations' && <section>
           <div className="heading"><div><span className="eyebrow">FUENTES DE DATOS</span><h1>Integraciones</h1><p>Autoriza fuentes con permisos de lectura. Nunca almacenamos contraseñas.</p></div></div>
           <div className="integration-card"><div className="integration-icon">G</div><div><h2>Google Analytics + Search Console</h2><p>Mide tráfico, consultas, páginas y rendimiento de búsqueda.</p></div><button className={googleConnected ? 'quiet-button' : 'primary-button'} onClick={connectGoogle}>{googleConnected ? 'Reconectar' : 'Conectar Google'}</button></div>
+          {googleConnected && <div className="google-data-grid"><section><h3>Search Console</h3>{gscSites.length ? gscSites.map((site) => <button className="quiet-button" key={site.siteUrl} onClick={() => loadGscData(site.siteUrl).catch(error => setNotice(error.message))}>{site.siteUrl}</button>) : <p>No se encontraron propiedades autorizadas.</p>}{gscData && <pre>{JSON.stringify(gscData.rows?.slice(0, 20) || [], null, 2)}</pre>}</section><section><h3>Analytics 4</h3>{gaAccounts.length ? gaAccounts.map((account:any) => account.propertySummaries?.map((property:any) => <button className="quiet-button" key={property.property} onClick={() => loadGaData(property.property).catch(error => setNotice(error.message))}>{property.displayName || property.property}</button>)) : <p>No se encontraron propiedades autorizadas.</p>}{gaData && <pre>{JSON.stringify(gaData, null, 2)}</pre>}</section></div>}
           <div className="places-card">
             <div className="places-heading"><div><span className="eyebrow">FICHA PÚBLICA</span><h2>Buscar reseñas y competidores cercanos</h2></div></div>
             <div className="places-form"><input value={placeName} onChange={(event)=>setPlaceName(event.target.value)} placeholder="Nombre del negocio"/><input value={placeLocation} onChange={(event)=>setPlaceLocation(event.target.value)} placeholder="Ciudad o región"/><button className="primary-button" onClick={searchPlaces} disabled={placesLoading || !placeName.trim()}>{placesLoading?'Buscando…':'Buscar negocios'}</button></div>
-            <div className="places-results">{places.map((place)=><article key={place.id}><div><h3>{place.name}</h3><p>{place.address||'Dirección no publicada'}</p></div><strong>{place.rating ? `${place.rating} ★` : 'Sin valoración'} </strong><span>{place.ratingCount ? `${place.ratingCount} opiniones` : 'Sin cantidad publicada'}</span>{place.website&&<a href={place.website} target="_blank" rel="noreferrer">Web</a>}</article>)}</div>
+            <div className="places-results">{places.map((place)=><article key={place.id}><div><h3>{place.name}</h3><p>{place.address||'Dirección no publicada'}</p>{place.reviews?.length ? <div className="place-reviews">{place.reviews.map((review,index)=><blockquote key={`${place.id}-${index}`}><strong>{review.rating ? `${review.rating} ★` : 'Valoración pública'}</strong>{review.author&&<small>{review.author}</small>}<p>{review.text||'Reseña pública sin texto.'}</p></blockquote>)}</div> : null}</div><strong>{place.rating ? `${place.rating} ★` : 'Sin valoración'} </strong><span>{place.ratingCount ? `${place.ratingCount} opiniones` : 'Sin cantidad publicada'}</span>{place.website&&<a href={place.website} target="_blank" rel="noreferrer">Web</a>}</article>)}</div>
           </div>
         </section>}
 
@@ -181,7 +233,13 @@ function App() {
             ['10','Solution Generator','Plan de acción recomendado','reports'],
             ['11','Executive Reports','Informes exportables para dirección','reports'],
             ['12','Voice Assistant','Voz y gestión telefónica','integrations']
-          ].map(([number,title,description,target]) => <article className="module-card" key={number}><div className="module-index">{number}</div><div><h2>{title}</h2><p>{description}</p></div><button className="quiet-button" onClick={() => setView(target as View)}>Abrir</button></article>)}</div></section>}
+          ].map(([number,title,description]) => <article className="module-card" key={number}><div className="module-index">{number}</div><div><h2>{title}</h2><p>{description}</p></div><button className="quiet-button" onClick={() => openModule(number, title, description)}>Abrir</button></article>)}</div></section>}
+
+        {view === 'module-detail' && selectedModule && <section>
+          <div className="heading"><div><span className="eyebrow">MÓDULO {selectedModule.number}</span><h1>{selectedModule.title}</h1><p>{selectedModule.description}</p></div><button className="quiet-button" onClick={() => setView('modules')}>Volver</button></div>
+          <div className="form-card"><label>Sitio web<input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://" onKeyDown={event => event.key === 'Enter' && runModuleAnalysis()} /></label>{selectedModule.number === '07' && <><label>Datos financieros autorizados (JSON)<textarea value={financialJson} onChange={event => setFinancialJson(event.target.value)} rows={8} /></label><button className="quiet-button" onClick={saveFinancialData}>Guardar datos financieros</button></>}<button className="primary-button" onClick={runModuleAnalysis} disabled={analyzing}>{analyzing ? 'Ejecutando módulo…' : `Ejecutar ${selectedModule.title}`}</button></div>
+          {report && <section className="report-card module-report"><div className="report-head"><div><span className="eyebrow">RESULTADO DE MÓDULO</span><h2>{report.company}</h2></div><div className="report-actions"><button className="quiet-button" onClick={saveReport}><FolderOpen size={15}/>Guardar</button><button className="quiet-button" onClick={downloadJson}><Download size={15}/>JSON</button></div></div>{report.executive && <div className="executive-summary"><div className="executive-head"><h2>{report.executive.headline}</h2><small>{report.executive.evidenceLevel}</small></div><div className="category-scores">{report.executive.categories.map((category) => <article key={category.name}><div><b>{category.name}</b><strong>{category.score}%</strong></div><div className="category-bar"><span style={{ width: `${category.score}%` }} /></div></article>)}</div><div className="executive-priorities">{report.executive.priorities.map((priority) => <article key={priority.rank}><b>{priority.rank}</b><div><strong>{priority.title}</strong><p>{priority.recommendation}</p></div></article>)}</div></div>}<div className="findings">{report.findings.map((finding) => <article key={finding.id}><b>{finding.title}</b><span>{finding.status === 'found' ? 'Detectado' : 'No detectado'}</span><p>{finding.detail}</p><small>{finding.evidence}</small></article>)}</div><div className="limitations"><strong>Limitaciones</strong>{report.limitations.map((item) => <p key={item}>{item}</p>)}</div></section>}
+        </section>}
 
         {view === 'billing' && <section><div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div><div className="plan-grid">{(['free','pro','business'] as const).map((key) => { const plan=plans[key]; if(!plan) return null; return <article className={`plan-card ${accountPlan===key?'plan-current':''}`} key={key}><div><span className="eyebrow">{key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature=><li key={feature}><ShieldCheck size={14}/>{feature}</li>)}</ul>{key==='free'?<button className="quiet-button" disabled={accountPlan==='free'}>{accountPlan==='free'?'Plan actual':'Cambiar a Gratis'}</button>:<button className="primary-button" onClick={()=>checkout(key as 'pro'|'business')}>{accountPlan===key?'Plan actual':'Elegir plan'}</button>}</article>; })}</div></section>}
 

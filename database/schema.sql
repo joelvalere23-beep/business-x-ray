@@ -107,6 +107,16 @@ CREATE TABLE IF NOT EXISTS billing_customers (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS authorized_business_data (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  source TEXT NOT NULL,
+  retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, kind)
+);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   stripe_subscription_id TEXT UNIQUE,
