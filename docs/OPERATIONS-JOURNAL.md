@@ -19,6 +19,16 @@ Datos o secretos incluidos: ninguno
 ## 16 de diciembre de 2026
 
 ```text
+Cambio: Google OAuth Sign-In y redirect URI de producción.
+Prueba ejecutada: inicio directo en https://www.businessxray.es/api/auth/google/start.
+Resultado: Google mostró el selector de cuentas y Business X-Ray completó el callback.
+Cuenta verificada: Joel Valera, joelvalere23@gmail.com.
+API: /api/auth/me respondió 200 con plan free y sesión PostgreSQL activa.
+Callback registrado: https://www.businessxray.es/api/auth/google/callback.
+Datos o secretos incluidos: ninguno.
+```
+
+```text
 Cambio: panel completo de cuentas, nombre de empresa, Google Sign-In y GitHub Sign-In.
 Prueba ejecutada: npm test y npm run build.
 Resultado: 3 pruebas aprobadas y compilación correcta.
