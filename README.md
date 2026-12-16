@@ -45,6 +45,21 @@ Consulta `.env.example` y [GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md) para
 
 El estado verificado, los pasos de publicación y los trabajos pendientes se mantienen en [ESTADO-Y-OPERACIONES.md](docs/ESTADO-Y-OPERACIONES.md). PageSpeed Insights admite la variable opcional `GOOGLE_PAGESPEED_API_KEY`; sus resultados pueden no estar disponibles.
 
+## Tutorial y documentación organizada
+
+- [Centro de documentación](docs/README.md)
+- [Tutorial paso a paso](docs/TUTORIAL.md)
+- [Vídeo tutorial MP4](docs/assets/business-x-ray-tutorial.mp4)
+- [Guion del vídeo](docs/TUTORIAL-VIDEO-SCRIPT.md)
+- [Historial de cambios](CHANGELOG.md)
+- [Diario de operaciones](docs/OPERATIONS-JOURNAL.md)
+
+Para regenerar el vídeo de tarjetas:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/create-tutorial.ps1
+```
+
 ## Mercado y límites
 
 El piloto propone España y microempresas de servicios, con precios experimentales en EUR. La propuesta requiere validación con usuarios. Consulta [COMMERCIAL-PILOT.md](docs/COMMERCIAL-PILOT.md), [PRODUCT-REQUIREMENTS.md](docs/PRODUCT-REQUIREMENTS.md), [SECURITY-PRIVACY.md](docs/SECURITY-PRIVACY.md) y [GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md).
