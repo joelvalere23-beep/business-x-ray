@@ -7,6 +7,7 @@ type Mode = 'login' | 'register' | 'forgot' | 'reset';
 export default function AuthPanel({ open, onClose, onUser }: { open: boolean; onClose: () => void; onUser: (user: AuthUser | null) => void }) {
   const [mode, setMode] = useState<Mode>('login');
   const [name, setName] = useState('');
+  const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
@@ -33,7 +34,7 @@ export default function AuthPanel({ open, onClose, onUser }: { open: boolean; on
     event.preventDefault(); setBusy(true); setError(''); setNotice(''); setDevLink('');
     try {
       const endpoint = mode === 'reset' ? '/api/auth/reset-password' : mode === 'forgot' ? '/api/auth/forgot-password' : `/api/auth/${mode}`;
-      const payload = mode === 'reset' ? { token, password } : mode === 'forgot' ? { email } : { name, email, password };
+      const payload = mode === 'reset' ? { token, password } : mode === 'forgot' ? { email } : { name, companyName, email, password };
       const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await response.json();
       if (!response.ok) throw Object.assign(new Error(data.error || 'No se pudo completar la solicitud.'), { code: data.code });
@@ -65,7 +66,7 @@ export default function AuthPanel({ open, onClose, onUser }: { open: boolean; on
       <p>{mode === 'login' ? 'Accede a tus análisis guardados en la nube.' : mode === 'register' ? 'Verifica tu correo para proteger tu cuenta.' : mode === 'forgot' ? 'Enviaremos un enlace de un solo uso que vence en una hora.' : 'La contraseña debe tener al menos 12 caracteres.'}</p>
       {(mode === 'login' || mode === 'register') && <div className="auth-tabs"><button className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setError(''); setNotice(''); }}><LogIn size={16} />Entrar</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => { setMode('register'); setError(''); setNotice(''); }}><UserPlus size={16} />Crear cuenta</button></div>}
       <form onSubmit={submit}>
-        {mode === 'register' && <label>Nombre<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Tu nombre" minLength={2} maxLength={100} required /></label>}
+        {mode === 'register' && <><label>Nombre<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Tu nombre" minLength={2} maxLength={100} required /></label><label>Empresa (opcional)<input autoComplete="organization" value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Nombre de tu empresa" maxLength={150} /></label></>}
         {mode !== 'reset' && <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nombre@empresa.com" required /></label>}
         {(mode === 'login' || mode === 'register' || mode === 'reset') && <label>{mode === 'reset' ? 'Nueva contraseña' : 'Contraseña'}<input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Mínimo 12 caracteres" minLength={12} maxLength={128} required /></label>}
         {error && <div className="auth-error" role="alert">{error}</div>}
@@ -73,6 +74,7 @@ export default function AuthPanel({ open, onClose, onUser }: { open: boolean; on
         {devLink && <a className="auth-dev-link" href={devLink}>{mode === 'forgot' ? 'Abrir enlace local de recuperación' : 'Verificar correo en entorno local'}</a>}
         <button className="primary-button auth-submit" disabled={busy}>{busy ? 'Procesando…' : mode === 'login' ? 'Entrar' : mode === 'register' ? 'Crear cuenta' : mode === 'forgot' ? 'Enviar enlace' : 'Actualizar contraseña'}</button>
       </form>
+      {(mode === 'login' || mode === 'register') && <div className="social-login"><span>O continúa con</span><div><button type="button" onClick={() => { window.location.href = '/api/auth/google/start'; }}>Google</button><button type="button" onClick={() => { window.location.href = '/api/auth/github/start'; }}>GitHub</button></div></div>}
       {mode === 'login' && <div className="auth-secondary">{notice === 'Puedes pedir que te enviemos otro correo de verificación.' && <button onClick={resendVerification} disabled={busy}>Reenviar verificación</button>}<button onClick={() => { setMode('forgot'); setError(''); setNotice(''); }}>Olvidé mi contraseña</button></div>}
       {(mode === 'forgot' || mode === 'reset') && <button className="auth-back" onClick={() => { setMode('login'); setError(''); setNotice(''); }}>Volver al inicio de sesión</button>}
     </section>

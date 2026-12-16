@@ -21,12 +21,13 @@ const PORT = Number(process.env.PORT || 8787);
 const JWT_SECRET = process.env.JWT_SECRET;
 const APP_URL = (process.env.APP_URL || `http://localhost:${process.env.VERCEL ? (process.env.PORT || 3000) : (process.env.PORT || 5173)}`).replace(/\/$/, '');
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true }, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 }) : null;
+const schemaReady = pool?.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name TEXT').catch((error) => { console.error('Database profile migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 const attempts = new Map<string, number[]>();
 const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before-deploy-8d7f0a2';
-const authSchema = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), name: z.string().trim().min(2).max(100).optional() });
+const authSchema = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), name: z.string().trim().min(2).max(100).optional(), companyName: z.string().trim().max(150).optional() });
 const isSafeHttps = (value: string) => { try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; } };
 const reportSchema = z.object({ id: z.string().uuid(), company: z.string().max(300), url: z.string().url().max(2048).refine(isSafeHttps), createdAt: z.string().datetime(), score: z.number().int().min(0).max(100), findings: z.array(z.object({ id: z.string().max(100), category: z.string().max(100).optional(), title: z.string().max(300), status: z.enum(['found', 'missing', 'limited']), detail: z.string().max(3000), recommendation: z.string().max(2000).optional(), evidence: z.string().max(5000).optional(), url: z.string().url().max(2048).refine(isSafeHttps).optional() })).max(100), coverage: z.string().max(500), limitations: z.array(z.string().max(500)).max(30), pages: z.array(z.string().url().max(2048).refine(isSafeHttps)).max(5).optional() });
-const publicUser = (user: { id: string; email: string; name: string }) => ({ id: user.id, sub: user.id, email: user.email, name: user.name });
+const publicUser = (user: { id: string; email: string; name: string; company_name?: string | null }) => ({ id: user.id, sub: user.id, email: user.email, name: user.name, companyName: user.company_name || '' });
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const passwordMaterial = (password: string) => `sha256:${hash(password)}`;
 async function hashPassword(password: string) { return `v2:${await bcrypt.hash(passwordMaterial(password), 12)}`; }
@@ -83,6 +84,17 @@ function ready(res: express.Response) {
 }
 function signSession(user: { id: string; email: string; name: string }, sid: string) {
   return jwt.sign({ sub: user.id, sid, email: user.email, name: user.name }, sessionSecret, { expiresIn: '7d', issuer: 'business-x-ray', audience: 'business-x-ray-web' });
+}
+async function upsertSocialUser(email: string, name: string, companyName = '') {
+  await schemaReady;
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = (await pool!.query('SELECT id,email,name,company_name,email_verified FROM users WHERE email=$1', [normalizedEmail])).rows[0];
+  if (existing) {
+    const { rows } = await pool!.query('UPDATE users SET name=$2,company_name=COALESCE(NULLIF($3,\'\'),company_name),email_verified=TRUE,updated_at=NOW() WHERE id=$1 RETURNING id,email,name,company_name', [existing.id, name || existing.name, companyName]);
+    return rows[0];
+  }
+  const { rows } = await pool!.query('INSERT INTO users(email,name,company_name,password_hash,email_verified) VALUES($1,$2,$3,NULL,TRUE) RETURNING id,email,name,company_name', [normalizedEmail, name || normalizedEmail.split('@')[0], companyName || null]);
+  return rows[0];
 }
 async function setSession(res: express.Response, user: { id: string; email: string; name: string }) {
   const sid = randomUUID();
@@ -266,10 +278,11 @@ app.post('/api/auth/register', async (req, res) => {
   if (!(await distributedLimit(req, res, 'auth-register', 5, 900))) return;
   const parsed = authSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Escribe nombre, correo válido y una contraseña de 12 a 128 caracteres.' });
-  const { email, password, name } = parsed.data; const normalizedEmail = email.toLowerCase();
+  const { email, password, name, companyName } = parsed.data; const normalizedEmail = email.toLowerCase();
   try {
     const passwordHash = await hashPassword(password);
-    const { rows } = await pool!.query('INSERT INTO users(email,name,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id,email,name', [normalizedEmail, name || normalizedEmail.split('@')[0], passwordHash]);
+    await schemaReady;
+    const { rows } = await pool!.query('INSERT INTO users(email,name,company_name,password_hash,email_verified) VALUES($1,$2,$3,$4,FALSE) ON CONFLICT(email) DO NOTHING RETURNING id,email,name,company_name', [normalizedEmail, name || normalizedEmail.split('@')[0], companyName || null, passwordHash]);
     if (!rows.length) return res.status(409).json({ error: 'Ese correo ya tiene una cuenta. Inicia sesión o recupera el acceso.' });
     const user = rows[0]; const sent = await sendVerification(user);
     if (sent === null) return res.status(503).json({ error: 'La cuenta se creó, pero falta configurar el envío de correo para verificarla. Contacta al soporte.' });
@@ -281,7 +294,7 @@ app.post('/api/auth/verify', async (req, res) => {
   const token = z.string().min(32).max(128).safeParse(req.body?.token);
   if (!token.success) return res.status(400).json({ error: 'Enlace de verificación inválido.' });
   try {
-    const result = await pool!.query(`UPDATE users SET email_verified=TRUE,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='verify' AND expires_at>NOW()) RETURNING id,email,name`, [hash(token.data)]);
+    const result = await pool!.query(`UPDATE users SET email_verified=TRUE,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='verify' AND expires_at>NOW()) RETURNING id,email,name,company_name`, [hash(token.data)]);
     if (!result.rows.length) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Solicita otro.' });
     await pool!.query("DELETE FROM email_tokens WHERE token_hash=$1", [hash(token.data)]); await setSession(res, result.rows[0]);
     res.json({ user: publicUser(result.rows[0]), message: 'Correo verificado.' });
@@ -303,7 +316,7 @@ app.post('/api/auth/login', async (req, res) => {
   const parsed = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(128) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Escribe correo y contraseña.' });
   try {
-    const user = (await pool!.query('SELECT id,email,name,password_hash,email_verified FROM users WHERE email=$1', [parsed.data.email.toLowerCase()])).rows[0];
+    const user = (await pool!.query('SELECT id,email,name,company_name,password_hash,email_verified FROM users WHERE email=$1', [parsed.data.email.toLowerCase()])).rows[0];
     if (!user || !user.password_hash || !(await verifyPassword(parsed.data.password, user.password_hash))) return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
     if (!user.password_hash.startsWith('v2:')) await pool!.query('UPDATE users SET password_hash=$2,updated_at=NOW() WHERE id=$1', [user.id, await hashPassword(parsed.data.password)]);
     if (!user.email_verified) return res.status(403).json({ error: 'Verifica tu correo antes de iniciar sesión.', code: 'EMAIL_NOT_VERIFIED' });
@@ -340,13 +353,61 @@ app.post('/api/auth/reset-password', async (req, res) => {
 app.get('/api/auth/me', requireUser, async (_req, res) => {
   try {
     const userId = (res.locals.user as { sub: string }).sub;
-    const { rows } = await pool!.query(`SELECT u.id,u.email,u.name,COALESCE(s.plan,'free') AS plan,COALESCE(s.status,'free') AS subscription_status,s.current_period_end,s.cancel_at_period_end,
+    const { rows } = await pool!.query(`SELECT u.id,u.email,u.name,u.company_name,COALESCE(s.plan,'free') AS plan,COALESCE(s.status,'free') AS subscription_status,s.current_period_end,s.cancel_at_period_end,
       COALESCE((SELECT used::int FROM analysis_usage a WHERE a.user_id=u.id AND a.period_start=date_trunc('month',NOW())),0) AS used
       FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id WHERE u.id=$1 AND u.email_verified=TRUE`, [userId]);
     if (!rows.length) return res.status(401).json({ error: 'La cuenta no está disponible.' });
+    await schemaReady;
     const row = rows[0]; const entitled = ['active', 'trialing'].includes(row.subscription_status); const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
     res.json({ user: publicUser(row), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 3 } });
   } catch { res.status(500).json({ error: 'No se pudo cargar la cuenta.' }); }
+});
+app.get('/api/auth/google/start', async (_req, res) => {
+  if (!ready(res)) return;
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) return res.status(503).json({ error: 'Google Sign-In no está configurado.' });
+  const state = randomBytes(32).toString('base64url');
+  res.cookie('google_login_state', state, { httpOnly: true, sameSite: 'lax', secure: isProduction, path: '/api/auth/google', maxAge: 10 * 60 * 1000 });
+  const redirectUri = process.env.GOOGLE_LOGIN_REDIRECT_URI || `${APP_URL}/api/auth/google/callback`;
+  const oauth = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
+  res.redirect(oauth.generateAuthUrl({ access_type: 'online', prompt: 'select_account', state, scope: ['openid', 'email', 'profile'] }));
+});
+app.get('/api/auth/google/callback', async (req, res) => {
+  try {
+    const state = String(req.query.state || ''); const code = String(req.query.code || '');
+    if (!code || !state || state !== req.cookies?.google_login_state) return res.redirect(`${APP_URL}/?auth=error`);
+    res.clearCookie('google_login_state', { path: '/api/auth/google' });
+    const redirectUri = process.env.GOOGLE_LOGIN_REDIRECT_URI || `${APP_URL}/api/auth/google/callback`;
+    const oauth = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
+    const { tokens } = await oauth.getToken(code); oauth.setCredentials(tokens);
+    const profile = await google.oauth2({ version: 'v2', auth: oauth }).userinfo.get();
+    const email = profile.data.email?.trim(); if (!email) return res.redirect(`${APP_URL}/?auth=email`);
+    const user = await upsertSocialUser(email, profile.data.name || profile.data.given_name || email.split('@')[0]);
+    await setSession(res, user); res.redirect(`${APP_URL}/?auth=connected`);
+  } catch (error) { console.error('Google login failed', error instanceof Error ? error.message : 'unknown error'); res.redirect(`${APP_URL}/?auth=error`); }
+});
+app.get('/api/auth/github/start', async (_req, res) => {
+  if (!process.env.GITHUB_CLIENT_ID) return res.status(503).json({ error: 'GitHub Sign-In no está configurado.' });
+  const state = randomBytes(32).toString('base64url');
+  res.cookie('github_login_state', state, { httpOnly: true, sameSite: 'lax', secure: isProduction, path: '/api/auth/github', maxAge: 10 * 60 * 1000 });
+  const params = new URLSearchParams({ client_id: process.env.GITHUB_CLIENT_ID, redirect_uri: process.env.GITHUB_REDIRECT_URI || `${APP_URL}/api/auth/github/callback`, scope: 'read:user user:email', state });
+  res.redirect(`https://github.com/login/oauth/authorize?${params}`);
+});
+app.get('/api/auth/github/callback', async (req, res) => {
+  try {
+    const state = String(req.query.state || ''); const code = String(req.query.code || '');
+    if (!code || !state || state !== req.cookies?.github_login_state) return res.redirect(`${APP_URL}/?auth=error`);
+    res.clearCookie('github_login_state', { path: '/api/auth/github' });
+    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ client_id: process.env.GITHUB_CLIENT_ID, client_secret: process.env.GITHUB_CLIENT_SECRET, code, redirect_uri: process.env.GITHUB_REDIRECT_URI || `${APP_URL}/api/auth/github/callback` }) });
+    const tokenData = await tokenResponse.json() as { access_token?: string };
+    if (!tokenData.access_token) return res.redirect(`${APP_URL}/?auth=error`);
+    const headers = { authorization: `Bearer ${tokenData.access_token}`, accept: 'application/vnd.github+json', 'user-agent': 'Business-X-Ray' };
+    const profileResponse = await fetch('https://api.github.com/user', { headers }); const profile = await profileResponse.json() as { name?: string; login?: string; email?: string | null };
+    let email = profile.email?.trim() || '';
+    if (!email) { const emailsResponse = await fetch('https://api.github.com/user/emails', { headers }); const emails = await emailsResponse.json() as Array<{ email: string; primary?: boolean; verified?: boolean }>; email = emails.find((item) => item.primary && item.verified)?.email || emails.find((item) => item.verified)?.email || ''; }
+    if (!email) return res.redirect(`${APP_URL}/?auth=email`);
+    const user = await upsertSocialUser(email, profile.name || profile.login || email.split('@')[0]);
+    await setSession(res, user); res.redirect(`${APP_URL}/?auth=connected`);
+  } catch (error) { console.error('GitHub login failed', error instanceof Error ? error.message : 'unknown error'); res.redirect(`${APP_URL}/?auth=error`); }
 });
 app.post('/api/auth/logout', async (req, res) => {
   try { const token = req.cookies?.session; if (token) { const claims = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sid?: string }; if (claims.sid) await pool?.query('DELETE FROM user_sessions WHERE id=$1', [claims.sid]); } } catch { /* expired cookie is cleared below */ }

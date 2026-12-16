@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { BarChart3, CreditCard, Download, FolderOpen, Globe2, LayoutDashboard, Plus, Printer, Settings2, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BarChart3, CreditCard, Download, FolderOpen, Globe2, LayoutDashboard, Plus, Printer, Settings2, ShieldCheck } from 'lucide-react';
+import AuthPanel from './AuthPanel';
 import './styles.css';
 
-type AuthUser = { sub: string; email: string; name: string };
+type AuthUser = { sub: string; email: string; name: string; companyName?: string };
 type View = 'overview' | 'new' | 'reports' | 'modules' | 'integrations' | 'billing' | 'settings';
 type Finding = { id: string; title: string; status: 'found' | 'missing'; detail: string; evidence: string; url: string };
 type ExecutiveCategory = { name: string; score: number; found: number; total: number };
@@ -17,12 +18,7 @@ function App() {
   const [view, setView] = useState<View>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
   const [googleConnected, setGoogleConnected] = useState(false);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
@@ -38,6 +34,11 @@ function App() {
   const [placesLoading, setPlacesLoading] = useState(false);
 
   useEffect(() => {
+    const authResult = new URLSearchParams(window.location.search).get('auth');
+    if (authResult === 'connected') setNotice('Acceso completado con proveedor externo.');
+    else if (authResult === 'email') setNotice('El proveedor no compartió un correo verificado. Usa el registro por correo.');
+    else if (authResult === 'error') setNotice('No se pudo completar el acceso con el proveedor externo.');
+    if (authResult) history.replaceState({}, '', window.location.pathname);
     fetch('/api/billing/plans').then(r => r.json()).then(d => setPlans(d.plans || {})).catch(() => setPlans({}));
     fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(d => {
       setUser(d?.user || null);
@@ -54,20 +55,9 @@ function App() {
       const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: query.trim() }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'No se pudo analizar la página');
-      setReport(data); setNotice(`Análisis completado para ${data.company}.`);
+      setReport(data); setView('overview'); setNotice(`Análisis completado para ${data.company}.`);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'No se pudo analizar la página'); }
     finally { setAnalyzing(false); }
-  };
-
-  const submitAuth = async (event: FormEvent) => {
-    event.preventDefault();
-    setAuthError('');
-    try {
-      const response = await fetch(`/api/auth/${authMode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'No se pudo continuar');
-      setUser(data.user); setAuthOpen(false);
-    } catch (error) { setAuthError(error instanceof Error ? error.message : 'No se pudo continuar'); }
   };
 
   const logout = async () => {
@@ -135,7 +125,7 @@ function App() {
       <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setMobileMenuOpen(false); }}><Icon size={18} />{label}</button>)}</nav>
       <div className="sidebar-user">
         <div className="avatar">{user ? user.name.slice(0, 2).toUpperCase() : 'BX'}</div>
-        <div><strong>{user?.name || 'Espacio personal'}</strong><span>{user ? 'Cuenta activa' : 'Sin iniciar sesión'}</span></div>
+        <div><strong>{user?.companyName || user?.name || 'Espacio personal'}</strong><span>{user ? user.name : 'Sin iniciar sesión'}</span></div>
       </div>
     </aside>
 
@@ -151,7 +141,7 @@ function App() {
           {report ? <section className="report-card"><div className="report-head"><div><span className="eyebrow">INFORME OBSERVADO</span><h2>{report.company}</h2></div><div className="report-actions"><button className="quiet-button" onClick={saveReport}><FolderOpen size={15}/>Guardar</button><button className="quiet-button" onClick={downloadJson}><Download size={15}/>JSON</button><button className="quiet-button" onClick={()=>window.print()}><Printer size={15}/>PDF</button></div></div>{report.executive && <div className="executive-summary"><div className="executive-head"><span className="eyebrow">RESUMEN EJECUTIVO</span><h2>{report.executive.headline}</h2><small>{report.executive.evidenceLevel}</small></div><div className="category-scores">{report.executive.categories.slice(0, 8).map((category) => <article key={category.name}><div><b>{category.name}</b><strong>{category.score}%</strong></div><div className="category-bar"><span style={{ width: `${category.score}%` }} /></div><small>{category.found}/{category.total} señales detectadas</small></article>)}</div><div className="executive-priorities"><h3>Prioridades recomendadas</h3>{report.executive.priorities.map((priority) => <article key={priority.rank}><b>{priority.rank}</b><div><strong>{priority.title}</strong><p>{priority.recommendation}</p></div></article>)}</div></div>}<div className="report-grid"><div className="score"><strong>{report.score}</strong><span>/100</span><p>Cobertura observable</p></div><div className="findings">{report.findings.map((finding) => <article key={finding.id}><b>{finding.title}</b><span>{finding.status === 'found' ? 'Detectado' : 'No detectado'}</span><p>{finding.detail}</p><small>{finding.evidence}</small></article>)}</div></div><div className="limitations"><strong>Limitaciones</strong>{report.limitations.map((item) => <p key={item}>{item}</p>)}</div></section> : <section className="report-card empty-report"><ShieldCheck size={30} /><h2>Todavía no hay un análisis</h2><p>Introduce una página pública para revisar su HTML. No se harán afirmaciones sobre datos que no fueron observados.</p></section>}
         </>}
 
-        {view === 'new' && <section><div className="heading"><div><span className="eyebrow">NUEVO ANÁLISIS</span><h1>Configura el diagnóstico</h1></div></div><div className="form-card"><label>Nombre del negocio<input placeholder="Ej. Panadería La Espiga" /></label><label>Sitio web<input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://" /></label><label>Objetivo<select defaultValue=""><option value="" disabled>Selecciona un objetivo</option><option>Recibir más consultas</option><option>Mejorar ventas</option><option>Aumentar visitas</option><option>Optimizar la conversión</option></select></label><button className="primary-button" onClick={() => setNotice('Configuración guardada. Conecta tus datos para ejecutar el análisis real.')}>Crear diagnóstico</button></div></section>}
+        {view === 'new' && <section><div className="heading"><div><span className="eyebrow">NUEVO ANÁLISIS</span><h1>Configura el diagnóstico</h1></div></div><div className="form-card"><label>Sitio web<input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://" onKeyDown={event => event.key === 'Enter' && runAnalysis()} /></label><button className="primary-button" onClick={runAnalysis} disabled={analyzing}>{analyzing ? 'Analizando…' : 'Analizar página'}</button></div></section>}
 
         {view === 'reports' && <section><div className="heading"><div><span className="eyebrow">HISTORIAL</span><h1>Mis informes</h1><p>{savedReports.length ? `${savedReports.length} informe(s) guardado(s) en tu cuenta.` : 'Todavía no hay informes guardados.'}</p></div><button className="primary-button" onClick={()=>setView('new')}><Plus size={16}/>Nuevo análisis</button></div><div className="reports-list">{savedReports.map((item)=><article className="saved-report" key={item.id}><div><span className="eyebrow">INFORME OBSERVADO</span><h2>{item.company}</h2><p>{item.url}</p></div><strong>{item.score}/100</strong><button className="quiet-button" onClick={()=>{setReport(item);setView('overview')}}>Abrir</button></article>)}</div></section>}
 
@@ -187,7 +177,7 @@ function App() {
       </div>
     </main>
 
-    {authOpen && <div className="auth-backdrop" onMouseDown={event => event.target === event.currentTarget && setAuthOpen(false)}><section className="auth-panel"><button className="auth-close" onClick={() => setAuthOpen(false)}><X size={18} /></button><span className="eyebrow">ACCEDER</span><h2>{authMode === 'login' ? 'Inicia sesión' : 'Crea tu cuenta'}</h2><div className="auth-tabs"><button className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Entrar</button><button className={authMode === 'register' ? 'selected' : ''} onClick={() => setAuthMode('register')}>Crear cuenta</button></div><form onSubmit={submitAuth}>{authMode === 'register' && <label>Nombre<input value={name} onChange={event => setName(event.target.value)} minLength={2} required /></label>}<label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} required /></label><label>Contraseña<input type="password" value={password} onChange={event => setPassword(event.target.value)} minLength={12} placeholder="Mínimo 12 caracteres" required /></label>{authError && <p className="auth-error">{authError}</p>}<button className="primary-button auth-submit">{authMode === 'login' ? 'Entrar' : 'Crear cuenta'}</button></form></section></div>}
+    <AuthPanel open={authOpen} onClose={() => setAuthOpen(false)} onUser={(nextUser) => setUser(nextUser)} />
   </div>;
 }
 

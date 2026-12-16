@@ -128,7 +128,7 @@ function safeUrl(input) {
   url.hash = '';
   return url;
 }
-async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_000) {
+async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_000, contentKind = 'html') {
   if (Date.now() >= deadline) throw block('Se agotó el tiempo disponible para analizar el sitio. Prueba con su página principal.', 504);
   const resolved = await lookup(url.hostname, { all: true, verbatim: true }).catch(() => []);
   if (!resolved.length) throw block('No se pudo resolver el dominio. Comprueba la dirección o inténtalo de nuevo más tarde.', 422);
@@ -143,7 +143,8 @@ async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_00
       if (options?.all) callback(null, addresses);
       else callback(null, addresses[0].address, addresses[0].family);
     };
-    const req = https.request({ protocol: 'https:', hostname: url.hostname, port: 443, path: `${url.pathname}${url.search}`, method: 'GET', headers: { 'user-agent': 'BusinessXRay/0.1 (+public-page-audit)', accept: 'text/html,application/xhtml+xml;q=0.9', 'accept-encoding': 'identity' }, lookup: pinnedLookup }, (res) => {
+    const accept = contentKind === 'robots' ? 'text/plain' : contentKind === 'sitemap' ? 'application/xml,text/xml' : 'text/html,application/xhtml+xml;q=0.9';
+    const req = https.request({ protocol: 'https:', hostname: url.hostname, port: 443, path: `${url.pathname}${url.search}`, method: 'GET', headers: { 'user-agent': 'BusinessXRay/0.1 (+public-page-audit)', accept, 'accept-encoding': 'identity' }, lookup: pinnedLookup }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400) {
         const location = res.headers.location;
         res.resume();
@@ -153,12 +154,13 @@ async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_00
         try { next = safeUrl(new URL(location, url).toString()); }
         catch { finish(block('El sitio redirigió a una dirección HTTPS no admitida. Prueba con la dirección final.', 422)); return; }
         req.setTimeout(0);
-        void requestHtml(next, redirectCount + 1, deadline).then((html) => finish(null, html), (error) => finish(error));
+        void requestHtml(next, redirectCount + 1, deadline, contentKind).then((html) => finish(null, html), (error) => finish(error));
         return;
       }
       if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); finish(block(`El sitio respondió con HTTP ${res.statusCode}. Comprueba que la página sea pública.`, 422)); return; }
-      const type = String(res.headers['content-type'] || '').toLowerCase();
-      if (!type.includes('text/html') && !type.includes('application/xhtml+xml')) { res.resume(); finish(block('La dirección no devolvió una página HTML.', 422)); return; }
+      const type = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const validTypes = contentKind === 'robots' ? ['text/plain'] : contentKind === 'sitemap' ? ['application/xml', 'text/xml'] : ['text/html', 'application/xhtml+xml'];
+      if (!validTypes.includes(type)) { res.resume(); finish(block('La dirección devolvió un tipo de contenido no admitido.', 422)); return; }
       const chunks = []; let length = 0;
       res.on('data', (chunk) => { length += chunk.length; if (length > MAX_BYTES) { res.destroy(); finish(block('La página supera el tamaño máximo permitido (1 MB).', 413)); } else chunks.push(chunk); });
       res.on('end', () => {
@@ -177,8 +179,8 @@ async function requestHtml(url, redirectCount = 0, deadline = Date.now() + 24_00
   });
 }
 
-async function publicTextProbe(url, deadline) {
-  try { return await requestHtml(url, 0, deadline); } catch { return null; }
+async function publicTextProbe(url, deadline, contentKind) {
+  try { return await requestHtml(url, 0, deadline, contentKind); } catch { return null; }
 }
 
 async function fetchPageSpeed(origin, deadline) {
@@ -261,8 +263,8 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const company = pageResults.length ? pageResults[0].company || target.hostname : target.hostname;
   const origin = `${target.protocol}//${target.hostname}`;
   const [robotsHtml, sitemapHtml, pageSpeed] = await Promise.all([
-    publicTextProbe(safeUrl(`${origin}/robots.txt`), deadline),
-    publicTextProbe(safeUrl(`${origin}/sitemap.xml`), deadline),
+    publicTextProbe(safeUrl(`${origin}/robots.txt`), deadline, 'robots'),
+    publicTextProbe(safeUrl(`${origin}/sitemap.xml`), deadline, 'sitemap'),
     fetchPageSpeed(origin, deadline)
   ]);
   const robots = robotsHtml == null ? 'No se pudo verificar robots.txt' : robotsHtml;

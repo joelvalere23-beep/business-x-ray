@@ -43,6 +43,8 @@ El comando compila y sirve en `http://localhost:3000` (o en el puerto de `PORT`)
 
 Consulta `.env.example` y [GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md) para configurar PostgreSQL, correo Resend, Stripe, Google OAuth y Google Places. Sin credenciales, la interfaz indica qué conexión falta; no simula pagos ni datos privados.
 
+El estado verificado, los pasos de publicación y los trabajos pendientes se mantienen en [ESTADO-Y-OPERACIONES.md](docs/ESTADO-Y-OPERACIONES.md). PageSpeed Insights admite la variable opcional `GOOGLE_PAGESPEED_API_KEY`; sus resultados pueden no estar disponibles.
+
 ## Mercado y límites
 
 El piloto propone España y microempresas de servicios, con precios experimentales en EUR. La propuesta requiere validación con usuarios. Consulta [COMMERCIAL-PILOT.md](docs/COMMERCIAL-PILOT.md), [PRODUCT-REQUIREMENTS.md](docs/PRODUCT-REQUIREMENTS.md), [SECURITY-PRIVACY.md](docs/SECURITY-PRIVACY.md) y [GO-LIVE-CHECKLIST.md](docs/GO-LIVE-CHECKLIST.md).
