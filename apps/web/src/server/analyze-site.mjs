@@ -183,8 +183,21 @@ async function renderPublicPage(url, deadline) {
   const resolved = await lookup(url.hostname, { all: true, verbatim: true }).catch(() => []);
   if (!resolved.length || !resolved.some(({ address }) => publicAddress(address))) throw block('El dominio no apunta a una dirección pública.', 422);
   try {
-    const { chromium } = await import('playwright');
-    const browser = await chromium.launch({ headless: true });
+    let browser;
+    if (process.env.VERCEL) {
+      const [{ chromium: playwrightChromium }, serverlessChromium] = await Promise.all([
+        import('playwright-core'),
+        import('@sparticuz/chromium')
+      ]);
+      browser = await playwrightChromium.launch({
+        args: serverlessChromium.default.args,
+        executablePath: await serverlessChromium.default.executablePath(),
+        headless: true
+      });
+    } else {
+      const { chromium } = await import('playwright');
+      browser = await chromium.launch({ headless: true });
+    }
     try {
       const context = await browser.newContext({ userAgent: 'BusinessXRay/1.0 (+public-page-audit)' });
       const page = await context.newPage();

@@ -19,6 +19,7 @@
     "start:standalone": "npm run build && node apps/web/src/server/standalone.mjs"
   },
   "dependencies": {
+    "@sparticuz/chromium": "^158.0.1",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.2.3",
@@ -27,6 +28,7 @@
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "playwright": "^1.66.0",
+    "playwright-core": "^1.66.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
