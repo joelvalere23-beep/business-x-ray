@@ -19,6 +19,17 @@ Datos o secretos incluidos: ninguno
 ## 16 de diciembre de 2026
 
 ```text
+Cambio: actualización en vivo de cuenta y aislamiento de informes por módulo.
+Prueba ejecutada: /api/auth/me, 12 tarjetas, Website Scanner y cambio a Digital X-Ray.
+Resultado: sesión 200 con Joel Valera; Website Scanner produjo informe; Digital X-Ray abrió una vista limpia sin el informe anterior.
+Bundle publicado: index-DJrMOl9w.js.
+Dominio: https://www.businessxray.es.
+Commit: f3225cc.
+Datos o secretos incluidos: ninguno.
+```
+
+
+```text
 Cambio: módulos diferenciados, navegador Chromium real y datos privados conectados.
 Prueba ejecutada: npm test, npm run build y POST /api/analyze/module con example.com.
 Resultado: módulo 01 devolvió 10 señales relacionadas y categorías propias.

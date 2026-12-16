@@ -4,6 +4,10 @@ Todos los cambios publicados y verificables se registran aquí.
 
 ## 16 de diciembre de 2026
 
+- Se corrigió la recarga de identidad de cuenta y el estado se limpia al cambiar de módulo.
+- Se verificó en producción que Joel Valera aparece como usuario, Website Scanner ejecuta un informe y Digital X-Ray abre una vista sin resultados anteriores.
+
+
 - Se incorporó el panel completo de cuentas: registro, verificación de correo, inicio de sesión, recuperación y restablecimiento.
 - Se añadió el nombre personal y el nombre de empresa opcional al perfil.
 - Se implementaron rutas reales de Google Sign-In y GitHub Sign-In.
