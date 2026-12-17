@@ -53,6 +53,8 @@ El estado verificado, los pasos de publicación y los trabajos pendientes se man
 - [Vídeo fuente en GitHub](docs/assets/business-x-ray-tutorial.mp4)
 - [Guion del vídeo](docs/TUTORIAL-VIDEO-SCRIPT.md)
 - [Historial de cambios](CHANGELOG.md)
+- [Handoff completo para Antigravity](ANTIGRAVITY-HANDOFF.md)
+- [Prompt de continuación para Antigravity](ANTIGRAVITY-PROMPT.md)
 - [Diario de operaciones](docs/OPERATIONS-JOURNAL.md)
 
 Para regenerar el vídeo de tarjetas:
