@@ -16,6 +16,17 @@ Pendiente:
 Datos o secretos incluidos: ninguno
 ```
 
+## 17 de diciembre de 2026
+
+```text
+Cambio: comprobación final de cuenta y análisis interactivo en producción.
+Prueba ejecutada: sesión /api/auth/me, 12 módulos, Website Scanner sobre businessxray.es.
+Resultado: Joel Valera aparece como usuario; 12 módulos cargan; Website Scanner produjo informe con 10 señales y prioridades.
+Bundle publicado: index-DJrMOl9w.js.
+Dominio: https://www.businessxray.es.
+Datos o secretos incluidos: ninguno.
+```
+
 ## 16 de diciembre de 2026
 
 ```text

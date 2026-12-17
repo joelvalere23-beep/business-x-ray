@@ -2,6 +2,11 @@
 
 Todos los cambios publicados y verificables se registran aquí.
 
+## 17 de diciembre de 2026
+
+- Se verificó la sesión pública de Joel Valera y el listado completo de 12 módulos.
+- Website Scanner ejecutó un informe real sobre `https://www.businessxray.es` y mostró 10 señales con prioridades y limitaciones.
+
 ## 16 de diciembre de 2026
 
 - Se corrigió la recarga de identidad de cuenta y el estado se limpia al cambiar de módulo.
