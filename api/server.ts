@@ -12,6 +12,7 @@ import { sendTransactionalEmail } from '../integrations/email.js';
 import { searchGooglePlaces } from '../integrations/places.js';
 import { createGoogleOAuthClient, decryptRefreshToken, encryptRefreshToken } from '../integrations/google.js';
 import { stripeRequest, verifyStripeSignature } from '../integrations/stripe.js';
+import { chatWithGeminiAssistant, runModuleDiagnosisWithGemini } from '../ai-engine/gemini-engine.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -483,17 +484,226 @@ const MODULE_CATEGORIES: Record<string, { title: string; categories?: string[] }
   '12': { title: 'Voz y gestión telefónica' }
 };
 app.post('/api/analyze/module', async (req, res) => {
-  const parsed = z.object({ url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)), module: z.enum(['01','02','03','04','05','06','07','08','09','10','11','12']) }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'URL HTTPS o módulo no válido.' });
+  const parsed = z.object({
+    url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)),
+    module: z.enum(['01','02','03','04','05','06','07','08','09','10','11','12']),
+    lang: z.enum(['es','de','en']).optional().default('es'),
+    financialPayload: z.record(z.string(), z.unknown()).optional(),
+    competitorUrl: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)).optional(),
+    placeName: z.string().trim().max(160).optional(),
+    placeLocation: z.string().trim().max(160).optional(),
+    monthlyVisitors: z.number().min(0).max(100_000_000).optional(),
+    avgTicket: z.number().min(0).max(10_000_000).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'URL HTTPS o parámetros de módulo no válidos.' });
   try {
     const full = await analyzeUrl(parsed.data.url, req);
     const config = MODULE_CATEGORIES[parsed.data.module];
-    if (parsed.data.module === '07') {
-      return res.json({ ...full, score: 0, executive: { headline: 'Este módulo requiere datos financieros privados autorizados.', categories: [], priorities: [], opportunities: [], evidenceLevel: 'Datos privados no disponibles' }, findings: [], coverage: 'No se consultaron ventas, márgenes, caja ni estados financieros privados.', limitations: [...full.limitations, 'No hay datos financieros autorizados ni auditoría contable disponible.'] });
+
+    // Check optional authenticated user for saved financial data / Google integrations
+    let userFinancialData: Record<string, any> | null = parsed.data.financialPayload || null;
+    const token = req.cookies?.session;
+    if (!userFinancialData && token && pool) {
+      try {
+        const user = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string };
+        const saved = await pool.query("SELECT payload FROM authorized_business_data WHERE user_id=$1 AND kind='financial'", [user.sub]);
+        if (saved.rows[0]?.payload) userFinancialData = saved.rows[0].payload;
+      } catch {
+        // Ignore invalid/expired cookie on public module endpoint
+      }
     }
+
+    // Module 04 & 05: Google Places Reputation / Competitor lookup
+    let placesData: Array<Record<string, any>> | null = null;
+    if ((parsed.data.module === '04' || parsed.data.module === '05') && process.env.GOOGLE_PLACES_API_KEY) {
+      const searchTarget = parsed.data.placeName || full.company;
+      if (searchTarget) {
+        try {
+          placesData = await searchGooglePlaces(searchTarget, parsed.data.placeLocation || '', process.env.GOOGLE_PLACES_API_KEY);
+        } catch {
+          placesData = null;
+        }
+      }
+    }
+
+    // Module 05: Real side-by-side Competitor comparison if competitorUrl is provided
+    if (parsed.data.module === '05' && parsed.data.competitorUrl) {
+      const comp = await analyzeUrl(parsed.data.competitorUrl, req);
+      const comparisonFindings = [
+        {
+          id: 'comp-overall',
+          category: 'Comparativa',
+          title: `Puntuación global: ${full.company} (${full.score}/100) vs ${comp.company} (${comp.score}/100)`,
+          status: full.score >= comp.score ? 'found' : 'missing',
+          detail: full.score >= comp.score
+            ? `Tu web supera al competidor por ${full.score - comp.score} puntos en cobertura técnica observable.`
+            : `El competidor te supera por ${comp.score - full.score} puntos. Revisa las brechas detectadas abajo.`,
+          evidence: `${parsed.data.url} (${full.score}/100) vs ${parsed.data.competitorUrl} (${comp.score}/100)`,
+          recommendation: full.score < comp.score ? `Prioriza cerrar las señales que ${comp.company} ya tiene implementadas.` : 'Mantén la ventaja técnica y refuerza conversión y reseñas.',
+          url: parsed.data.url,
+        },
+        ...full.findings.slice(0, 12).map((mine: any, idx: number) => {
+          const theirs = comp.findings.find((c: any) => c.title === mine.title);
+          const iHave = mine.status === 'found';
+          const theyHave = theirs?.status === 'found';
+          return {
+            id: `comp-diff-${idx}`,
+            category: mine.category || 'Comparativa',
+            title: mine.title,
+            status: (iHave && !theyHave) || (iHave && theyHave) ? 'found' : 'missing',
+            detail: iHave === theyHave
+              ? (iHave ? `Ambos (${full.company} y ${comp.company}) cumplen esta señal.` : `Ninguno de los dos tiene esta señal: oportunidad de diferenciación rápida.`)
+              : (iHave ? `Ventaja tuya: ${full.company} lo tiene y ${comp.company} no.` : `Desventaja: ${comp.company} ya lo tiene implementado y ${full.company} no.`),
+            evidence: `${full.company}: ${iHave ? 'Sí' : 'No'} · ${comp.company}: ${theyHave ? 'Sí' : 'No'}`,
+            recommendation: !iHave && theyHave ? mine.recommendation : 'Refuerza este punto frente a la competencia.',
+            url: parsed.data.url,
+          };
+        }),
+      ];
+      const compScore = Math.round((comparisonFindings.filter((f: any) => f.status === 'found').length / comparisonFindings.length) * 100);
+      return res.json({
+        ...full,
+        score: compScore,
+        places: placesData,
+        findings: comparisonFindings,
+        executive: {
+          headline: `Comparativa real: ${full.company} (${full.score}/100) vs ${comp.company} (${comp.score}/100).`,
+          categories: [
+            { name: full.company, score: full.score, found: full.findings.filter((f: any) => f.status === 'found').length, total: full.findings.length },
+            { name: comp.company, score: comp.score, found: comp.findings.filter((f: any) => f.status === 'found').length, total: comp.findings.length },
+          ],
+          priorities: comparisonFindings.filter((f: any) => f.status === 'missing').slice(0, 5).map((f: any, i: number) => ({
+            rank: i + 1, title: f.title, recommendation: f.recommendation, category: f.category,
+          })),
+          opportunities: [],
+          evidenceLevel: 'Comparativa directa HTML/Chromium de 2 dominios públicos',
+        },
+        coverage: `Módulo 05: comparativa en vivo entre ${full.company} y ${comp.company}.`,
+      });
+    }
+
+    // Module 09: Growth Scenarios Simulator with optional monthlyVisitors & avgTicket
+    if (parsed.data.module === '09' && (parsed.data.monthlyVisitors || parsed.data.avgTicket)) {
+      const visitors = parsed.data.monthlyVisitors || 1000;
+      const ticket = parsed.data.avgTicket || 100;
+      const missingConversion = full.findings.filter((f: any) => f.category === 'Conversión' && f.status === 'missing').length;
+      const conservativeLeads = Math.round(visitors * 0.015);
+      const baseLeads = Math.round(visitors * 0.025);
+      const optimisticLeads = Math.round(visitors * 0.04);
+      const scenarioFindings = [
+        {
+          id: 'growth-conservative',
+          category: 'Escenario Conservador',
+          title: `Conservador (1.5% conv.): ~${conservativeLeads} leads/mes (${(conservativeLeads * ticket).toLocaleString('es-ES')} € potencial bruto)`,
+          status: 'found',
+          detail: `Hipótesis con ${visitors.toLocaleString('es-ES')} visitas/mes y ticket medio de ${ticket.toLocaleString('es-ES')} €.`,
+          evidence: 'Simulación matemática sobre parámetros introducidos por el usuario.',
+          recommendation: 'Asegurar formulario visible, WhatsApp y CTA claro arriba del pliegue.',
+          url: parsed.data.url,
+        },
+        {
+          id: 'growth-base',
+          category: 'Escenario Base',
+          title: `Base tras corregir ${missingConversion} brecha(s) (2.5% conv.): ~${baseLeads} leads/mes (${(baseLeads * ticket).toLocaleString('es-ES')} €)`,
+          status: missingConversion === 0 ? 'found' : 'missing',
+          detail: `Corrigiendo las señales de conversión faltantes se reduce la fricción de captación.`,
+          evidence: `${missingConversion} señal(es) de conversión faltantes detectadas en el HTML.`,
+          recommendation: 'Implementar captación multicanal + medición en GA4.',
+          url: parsed.data.url,
+        },
+        {
+          id: 'growth-optimistic',
+          category: 'Escenario Optimista',
+          title: `Optimista con SEO + IA (4.0% conv.): ~${optimisticLeads} leads/mes (${(optimisticLeads * ticket).toLocaleString('es-ES')} €)`,
+          status: 'missing',
+          detail: 'Requiere optimización SEO técnica, velocidad móvil y seguimiento automatizado con IA.',
+          evidence: 'Proyección condicional (no garantizada).',
+          recommendation: 'Activar solución de respuesta rápida y automatización de seguimiento.',
+          url: parsed.data.url,
+        },
+      ];
+      return res.json({
+        ...full,
+        score: full.score,
+        findings: scenarioFindings,
+        executive: {
+          headline: `Simulación de escenarios sobre ${visitors.toLocaleString('es-ES')} visitas/mes y ticket ${ticket.toLocaleString('es-ES')} €.`,
+          categories: [
+            { name: 'Conservador (1.5%)', score: 40, found: 1, total: 1 },
+            { name: 'Base (2.5%)', score: 65, found: 1, total: 1 },
+            { name: 'Optimista (4.0%)', score: 90, found: 1, total: 1 },
+          ],
+          priorities: scenarioFindings.map((f, i) => ({ rank: i + 1, title: f.title, recommendation: f.recommendation, category: f.category })),
+          opportunities: [],
+          evidenceLevel: 'Simulación explícita basada en supuestos declarados por el usuario',
+        },
+        coverage: 'Módulo 09: simulación de escenarios de crecimiento con supuestos explícitos.',
+      });
+    }
+
+    // Try Gemini Hybrid AI Engine (also handles Module 07 deterministic financial guard)
+    const aiResult = await runModuleDiagnosisWithGemini({
+      moduleNumber: parsed.data.module,
+      moduleTitle: config.title,
+      url: parsed.data.url,
+      company: full.company,
+      lang: parsed.data.lang,
+      baseFindings: full.findings,
+      baseLimitations: full.limitations,
+      financialData: userFinancialData,
+      placesData,
+    });
+
+    if (aiResult) {
+      const grouped: Record<string, { found: number; total: number }> = {};
+      for (const finding of aiResult.findings) {
+        const name = finding.category || 'General';
+        grouped[name] ||= { found: 0, total: 0 };
+        grouped[name].total++;
+        if (finding.status === 'found') grouped[name].found++;
+      }
+      const categories = Object.entries(grouped)
+        .map(([name, value]) => ({ name, score: Math.round((value.found / value.total) * 100), found: value.found, total: value.total }))
+        .sort((a, b) => a.score - b.score);
+
+      return res.json({
+        ...full,
+        score: aiResult.score,
+        findings: aiResult.findings,
+        aiPowered: aiResult.aiPowered,
+        model: aiResult.model,
+        executive: {
+          headline: aiResult.headline,
+          categories,
+          priorities: aiResult.priorities,
+          opportunities: aiResult.priorities.map((p) => ({ category: p.category, score: 0, message: p.recommendation })),
+          evidenceLevel: aiResult.evidenceLevel,
+        },
+        coverage: `Módulo ${parsed.data.module} (${aiResult.model}): ${aiResult.findings.length} hallazgos analizados.`,
+        limitations: aiResult.limitations,
+      });
+    }
+
+    // Deterministic fallback when GEMINI_API_KEY is not configured
     if (parsed.data.module === '12') {
-      return res.json({ ...full, score: 0, executive: { headline: 'Este módulo requiere una integración telefónica real.', categories: [], priorities: [], opportunities: [], evidenceLevel: 'Integración privada no configurada' }, findings: [], coverage: 'No se creó ni probó un asistente telefónico.', limitations: [...full.limitations, 'No hay proveedor de voz, teléfono ni transcripción configurados.'] });
+      const contactFound = full.findings.filter((f: any) => f.category === 'Conversión' && f.status === 'found').length;
+      const readinessScore = Math.min(100, contactFound * 25 + 25);
+      return res.json({
+        ...full,
+        score: readinessScore,
+        executive: {
+          headline: 'Evaluación de preparación para Asistente de Voz e IA conversacional.',
+          categories: [{ name: 'Conversión y Voz', score: readinessScore, found: contactFound, total: 4 }],
+          priorities: [{ rank: 1, title: 'Asistente IA Web y Voz activo', recommendation: 'Usa el botón "HABLAR CON BUSINESS X-RAY AI" para consultar este diagnóstico por voz o chat.', category: 'Voz y IA' }],
+          opportunities: [{ category: 'Voz y IA', score: readinessScore, message: 'Conecta un proveedor SIP/telefonía solo cuando necesites llamadas entrantes automatizadas.' }],
+          evidenceLevel: 'Señales de contacto web + Asistente IA integrado',
+        },
+        findings: full.findings.filter((f: any) => f.category === 'Conversión' || f.category === 'Acciones'),
+        coverage: 'Módulo 12: evaluación de canales de contacto y asistente conversacional web.',
+        limitations: [...full.limitations, 'La telefonía SIP entrante/saliente requiere proveedor externo; el asistente web/voz por navegador está activo.'],
+      });
     }
+
     let findings = config.categories ? full.findings.filter((finding: any) => config.categories!.includes(finding.category)) : full.findings;
     if (parsed.data.module === '09') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 12);
     if (parsed.data.module === '10') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 8);
@@ -504,6 +714,81 @@ app.post('/api/analyze/module', async (req, res) => {
     const priorities = findings.filter((finding: any) => finding.status === 'missing').slice(0, 6).map((finding: any, index: number) => ({ rank: index + 1, title: finding.title, recommendation: finding.recommendation, category: finding.category }));
     res.json({ ...full, score, findings, executive: { headline: `${config.title}. Resultado específico del módulo ${parsed.data.module}.`, categories, priorities, opportunities: priorities.map((priority: any) => ({ category: priority.category, score: 0, message: priority.recommendation })), evidenceLevel: 'Public HTML / module-filtered evidence' }, coverage: `Módulo ${parsed.data.module}: ${findings.length} señales relacionadas de hasta 5 páginas públicas.` });
   } catch (error) { res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo ejecutar el módulo.' }); }
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  if (!(await distributedLimit(req, res, 'ai_chat', 25, 60))) return;
+  const parsed = z.object({
+    message: z.string().trim().min(1).max(2000),
+    lang: z.enum(['es', 'de', 'en']).optional().default('es'),
+    report: z.object({
+      company: z.string().optional(),
+      url: z.string().optional(),
+      score: z.number().optional(),
+      findings: z.array(z.any()).optional(),
+      executive: z.any().optional(),
+      limitations: z.array(z.string()).optional(),
+    }).nullable().optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Mensaje no válido.' });
+  const result = await chatWithGeminiAssistant({
+    message: parsed.data.message,
+    lang: parsed.data.lang,
+    report: parsed.data.report,
+  });
+  res.json(result);
+});
+
+app.post('/api/leads/consultation', async (req, res) => {
+  if (!(await distributedLimit(req, res, 'consultation_lead', 10, 300))) return;
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(120),
+    email: z.string().email().max(254),
+    phone: z.string().trim().max(40).optional().default(''),
+    company: z.string().trim().max(200).optional().default(''),
+    website: z.string().trim().max(2048).optional().default(''),
+    score: z.number().int().min(0).max(100).optional().default(0),
+    selectedImprovements: z.array(z.string().max(200)).max(20).optional().default([]),
+    notes: z.string().trim().max(2000).optional().default(''),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Revisa tu nombre y correo electrónico.' });
+
+  const lead = parsed.data;
+  try {
+    if (pool) {
+      await pool.query(`CREATE TABLE IF NOT EXISTS consultation_requests (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        phone TEXT,
+        company TEXT,
+        website TEXT,
+        score INTEGER,
+        selected_improvements JSONB NOT NULL DEFAULT '[]'::jsonb,
+        notes TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`);
+      await pool.query(
+        `INSERT INTO consultation_requests(name,email,phone,company,website,score,selected_improvements,notes)
+         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+        [lead.name, lead.email, lead.phone, lead.company, lead.website, lead.score, JSON.stringify(lead.selectedImprovements), lead.notes]
+      );
+    }
+    const notifyTo = process.env.CONSULTATION_TO_EMAIL || 'alnel2310@businessxray.es';
+    if (process.env.RESEND_API_KEY && notifyTo) {
+      await sendTransactionalEmail(
+        notifyTo,
+        `Nueva solicitud de mejora: ${lead.company || lead.website} (${lead.score}/100)`,
+        `<p><strong>Cliente:</strong> ${lead.name} (${lead.email}${lead.phone ? ` · ${lead.phone}` : ''})</p>
+         <p><strong>Web:</strong> ${lead.website} · <strong>Score:</strong> ${lead.score}/100</p>
+         <p><strong>Mejoras seleccionadas:</strong> ${lead.selectedImprovements.join(', ') || 'General'}</p>
+         <p><strong>Notas:</strong> ${lead.notes || '-'}</p>`
+      ).catch(() => undefined);
+    }
+    res.status(201).json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'No se pudo registrar la solicitud.' });
+  }
 });
 app.post('/api/analyze', async (req, res) => {
   if (pool && !(await distributedLimit(req, res, 'analyze', 8, 60))) return;
@@ -533,14 +818,117 @@ app.post('/api/analyze', async (req, res) => {
     })();
     return result;
   }) as typeof res.end;
-  await analyzeRequest(req, res);
+  const parsedInput = z.object({
+    url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)),
+    lang: z.enum(['es', 'de', 'en']).optional().default('es'),
+  }).safeParse(req.body);
+  if (!parsedInput.success) {
+    await analyzeRequest(req, res);
+    return;
+  }
+  try {
+    const full = await analyzeUrl(parsedInput.data.url, req);
+    let placesData: Array<Record<string, any>> | null = null;
+    if (process.env.GOOGLE_PLACES_API_KEY && full.company) {
+      try {
+        placesData = await searchGooglePlaces(full.company, '', process.env.GOOGLE_PLACES_API_KEY);
+      } catch {
+        placesData = null;
+      }
+    }
+    const aiResult = await runModuleDiagnosisWithGemini({
+      moduleNumber: '11',
+      moduleTitle: 'Diagnóstico Ejecutivo 360°',
+      url: parsedInput.data.url,
+      company: full.company,
+      lang: parsedInput.data.lang,
+      baseFindings: full.findings,
+      baseLimitations: full.limitations,
+      placesData,
+    });
+    if (aiResult) {
+      const grouped: Record<string, { found: number; total: number }> = {};
+      for (const finding of aiResult.findings) {
+        const name = finding.category || 'General';
+        grouped[name] ||= { found: 0, total: 0 };
+        grouped[name].total++;
+        if (finding.status === 'found') grouped[name].found++;
+      }
+      const categories = Object.entries(grouped)
+        .map(([name, value]) => ({ name, score: Math.round((value.found / value.total) * 100), found: value.found, total: value.total }))
+        .sort((a, b) => a.score - b.score);
+
+      res.json({
+        ...full,
+        score: aiResult.score,
+        findings: aiResult.findings,
+        aiPowered: aiResult.aiPowered,
+        model: aiResult.model,
+        places: placesData,
+        executive: {
+          headline: aiResult.headline,
+          categories,
+          priorities: aiResult.priorities,
+          opportunities: aiResult.priorities.map((p) => ({ category: p.category, score: 0, message: p.recommendation })),
+          evidenceLevel: aiResult.evidenceLevel,
+        },
+        coverage: `Diagnóstico 360° (${aiResult.model}${placesData?.length ? ' + Google Places' : ''}): ${aiResult.findings.length} hallazgos analizados.`,
+        limitations: aiResult.limitations,
+      });
+      return;
+    }
+    res.json({ ...full, places: placesData });
+  } catch (error) {
+    res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo analizar la página.' });
+  }
 });
 
 const PLANS = {
-  free: { name: 'Gratis', price: 0, currency: 'EUR', interval: 'month', limit: 3, features: ['3 análisis al mes', 'Historial de informes', 'Exportación JSON'] },
+  free: { name: 'Starter', price: 2.99, currency: 'EUR', interval: 'month', limit: 5, features: ['5 análisis al mes', 'Historial de informes', 'Exportación JSON y PDF'] },
   pro: { name: 'Pro', price: 19, currency: 'EUR', interval: 'month', limit: 30, priceEnv: 'STRIPE_PRICE_PRO', features: ['30 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
   business: { name: 'Business', price: 49, currency: 'EUR', interval: 'month', limit: 150, priceEnv: 'STRIPE_PRICE_BUSINESS', features: ['150 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
 };
+
+app.get('/api/admin/overview', requireUser, async (_req, res) => {
+  if (!ready(res)) return;
+  const user = res.locals.user as { sub: string; email: string };
+  const adminEmails = (process.env.ADMIN_EMAILS || 'joelvalere23@gmail.com').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  if (!adminEmails.includes(user.email.toLowerCase())) {
+    return res.status(403).json({ error: 'Acceso restringido a administradores.' });
+  }
+  try {
+    await pool!.query(`CREATE TABLE IF NOT EXISTS consultation_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, email TEXT NOT NULL,
+      phone TEXT, company TEXT, website TEXT, score INTEGER,
+      selected_improvements JSONB NOT NULL DEFAULT '[]'::jsonb, notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    const [countsRes, usersRes, reportsRes, leadsRes] = await Promise.all([
+      pool!.query(`SELECT
+        (SELECT COUNT(*)::int FROM users) AS users,
+        (SELECT COUNT(*)::int FROM reports) AS reports,
+        (SELECT COUNT(*)::int FROM businesses) AS businesses,
+        (SELECT COUNT(*)::int FROM subscriptions WHERE plan <> 'free') AS paid_subscriptions,
+        (SELECT COUNT(*)::int FROM consultation_requests) AS consultation_leads`),
+      pool!.query(`SELECT u.id, u.email, u.name, u.company_name, u.email_verified, COALESCE(s.plan, 'free') AS plan, u.created_at
+        FROM users u LEFT JOIN subscriptions s ON s.user_id = u.id
+        ORDER BY u.created_at DESC LIMIT 30`),
+      pool!.query(`SELECT r.id, r.user_id, u.email AS user_email, r.payload->>'company' AS company, r.payload->>'url' AS url, (r.payload->>'score')::int AS score, r.created_at
+        FROM reports r LEFT JOIN users u ON u.id = r.user_id
+        ORDER BY r.created_at DESC LIMIT 30`),
+      pool!.query(`SELECT id, name, email, phone, company, website, score, selected_improvements, notes, created_at
+        FROM consultation_requests ORDER BY created_at DESC LIMIT 30`),
+    ]);
+    res.json({
+      counts: countsRes.rows[0],
+      users: usersRes.rows,
+      reports: reportsRes.rows,
+      leads: leadsRes.rows,
+    });
+  } catch {
+    res.status(500).json({ error: 'No se pudo consultar la base de datos de administración.' });
+  }
+});
 app.get('/api/billing/plans', (_req, res) => res.json({ market: 'España y mercado hispanohablante piloto', currency: 'EUR', available: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_PRO && process.env.STRIPE_PRICE_BUSINESS), plans: PLANS }));
 app.post('/api/billing/checkout', requireUser, async (req, res) => {
   const parsed = z.enum(['pro', 'business']).safeParse(req.body?.plan);
@@ -583,7 +971,7 @@ app.post('/api/providers/places/search', async (req, res) => {
   } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'No se pudo consultar Google Places.' }); }
 });
 
-app.get('/api/integrations/google/start', requireUser, requirePaidPlan, (_req, res) => {
+app.get('/api/integrations/google/start', requireUser, (_req, res) => {
   if (!process.env.TOKEN_ENCRYPTION_KEY) return res.status(503).json({ error: 'El cifrado seguro de tokens de Google no está configurado.' });
   try {
     const oauth = createGoogleOAuthClient(); const state = randomBytes(32).toString('base64url');
@@ -591,7 +979,7 @@ app.get('/api/integrations/google/start', requireUser, requirePaidPlan, (_req, r
     res.redirect(oauth.generateAuthUrl({ access_type: 'offline', prompt: 'consent', state, include_granted_scopes: true, scope: ['https://www.googleapis.com/auth/analytics.readonly', 'https://www.googleapis.com/auth/webmasters.readonly'] }));
   } catch { res.status(503).json({ error: 'Google OAuth no está configurado.' }); }
 });
-app.get('/api/integrations/google/callback', requireUser, requirePaidPlan, async (req, res) => {
+app.get('/api/integrations/google/callback', requireUser, async (req, res) => {
   try {
     const state = String(req.query.state || ''); const code = String(req.query.code || '');
     if (!code || !state || state !== req.cookies?.google_oauth_state) return res.status(400).send('No se pudo verificar la autorización de Google.');
@@ -634,21 +1022,21 @@ app.get('/api/business/authorized-data', requireUser, async (_req, res) => {
     res.json({ data: rows });
   } catch { res.status(500).json({ error: 'No se pudieron consultar los datos autorizados.' }); }
 });
-app.get('/api/integrations/google/gsc/sites', requireUser, requirePaidPlan, async (_req, res) => {
+app.get('/api/integrations/google/gsc/sites', requireUser, async (_req, res) => {
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const data = await google.searchconsole({ version: 'v1', auth: oauth }).sites.list(); res.json({ sites: data.data.siteEntry || [] }); }
   catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Search Console.' }); }
 });
-app.post('/api/integrations/google/gsc/query', requireUser, requirePaidPlan, async (req, res) => {
+app.post('/api/integrations/google/gsc/query', requireUser, async (req, res) => {
   const parsed = z.object({ siteUrl: z.string().max(500).refine((value) => value.startsWith('sc-domain:') || /^https:\/\//.test(value)), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date'])).max(2).default(['query']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad, rango de fechas y dimensiones no válidos.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const { siteUrl, ...body } = parsed.data; const result = await google.searchconsole({ version: 'v1', auth: oauth }).searchanalytics.query({ siteUrl, requestBody: body }); res.json({ rows: result.data.rows || [], retrievedAt: new Date().toISOString(), source: 'Google Search Console' }); }
   catch { res.status(502).json({ error: 'No se pudieron consultar los datos de Search Console.' }); }
 });
-app.get('/api/integrations/google/ga/accounts', requireUser, requirePaidPlan, async (_req, res) => {
+app.get('/api/integrations/google/ga/accounts', requireUser, async (_req, res) => {
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsadmin({ version: 'v1beta', auth: oauth }).accountSummaries.list({ pageSize: 100 }); res.json({ accounts: result.data.accountSummaries || [] }); }
   catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Analytics.' }); }
 });
-app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, async (req, res) => {
+app.post('/api/integrations/google/ga/report', requireUser, async (req, res) => {
   const parsed = z.object({ propertyId: z.string().regex(/^properties\/\d+$/), startDate: z.string().max(30), endDate: z.string().max(30), dimensions: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).max(4).default(['date']), metrics: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).min(1).max(5).default(['activeUsers']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad y periodo de Analytics no válidos.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsdata({ version: 'v1beta', auth: oauth }).properties.runReport({ property: parsed.data.propertyId, requestBody: { dateRanges: [{ startDate: parsed.data.startDate, endDate: parsed.data.endDate }], dimensions: parsed.data.dimensions.map((name) => ({ name })), metrics: parsed.data.metrics.map((name) => ({ name })), limit: '1000' } }); res.json({ report: result.data, retrievedAt: new Date().toISOString(), source: 'Google Analytics 4' }); }
