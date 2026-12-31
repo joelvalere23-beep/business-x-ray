@@ -65,6 +65,7 @@ function App() {
   const [avgTicket, setAvgTicket] = useState('120');
   const [adminData, setAdminData] = useState<any>(null);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [accountActionLoading, setAccountActionLoading] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -352,6 +353,59 @@ function App() {
     const response = await fetch('/api/billing/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
     const data = await response.json();
     if (response.ok) window.location.href = data.url; else setNotice(data.error || 'No se pudo abrir la facturación.');
+  };
+
+  const exportAccountData = async () => {
+    setAccountActionLoading(true);
+    try {
+      const response = await fetch('/api/account/export', { credentials: 'include', cache: 'no-store' });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'No se pudieron exportar los datos.');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'business-x-ray-data.json';
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice('Exportación de cuenta descargada.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'No se pudieron exportar los datos.');
+    } finally {
+      setAccountActionLoading(false);
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (!window.confirm('¿Eliminar tu cuenta y todos sus informes y datos guardados? Esta acción no se puede deshacer.')) return;
+    setAccountActionLoading(true);
+    try {
+      const response = await fetch('/api/account', { method: 'DELETE', credentials: 'include' });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'No se pudo eliminar la cuenta.');
+      }
+      setUser(null);
+      setGoogleConnected(false);
+      setSavedReports([]);
+      setReport(null);
+      setAdminData(null);
+      setPlaces([]);
+      setGscSites([]);
+      setGaAccounts([]);
+      setGscData(null);
+      setGaData(null);
+      setAccountPlan('free');
+      setAccountUsage({ used: 0, limit: 3 });
+      setView('landing');
+      setNotice('La cuenta y sus datos guardados se han eliminado.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'No se pudo eliminar la cuenta.');
+    } finally {
+      setAccountActionLoading(false);
+    }
   };
 
   const loadAdminOverview = async () => {
@@ -675,8 +729,8 @@ function App() {
 
               {view === 'billing' && (
                 <section>
-                  <div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan === 'free' ? 'Starter (2,99 €/mes)' : accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div>
-                  <div className="plan-grid">{(['free', 'pro', 'business'] as const).map((key) => { const plan = plans[key]; if (!plan) return null; return <article className={`plan-card ${accountPlan === key ? 'plan-current' : ''}`} key={key}><div><span className="eyebrow">{key === 'free' ? 'STARTER' : key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature => <li key={feature}><ShieldCheck size={14} />{feature}</li>)}</ul>{key === 'free' ? <button className="quiet-button" disabled={accountPlan === 'free'}>{accountPlan === 'free' ? 'Plan actual' : 'Cambiar a Starter'}</button> : <button className="primary-button" onClick={() => checkout(key as 'pro' | 'business')}>{accountPlan === key ? 'Plan actual' : 'Elegir plan'}</button>}</article>; })}</div>
+                  <div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan === 'free' ? 'Gratis' : accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div>
+                  <div className="plan-grid">{(['free', 'pro', 'business'] as const).map((key) => { const plan = plans[key]; if (!plan) return null; return <article className={`plan-card ${accountPlan === key ? 'plan-current' : ''}`} key={key}><div><span className="eyebrow">{key === 'free' ? 'GRATIS' : key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature => <li key={feature}><ShieldCheck size={14} />{feature}</li>)}</ul>{key === 'free' ? <button className="quiet-button" disabled={accountPlan === 'free'}>{accountPlan === 'free' ? 'Plan actual' : 'Cambiar a Gratis'}</button> : <button className="primary-button" onClick={() => checkout(key as 'pro' | 'business')}>{accountPlan === key ? 'Plan actual' : 'Elegir plan'}</button>}</article>; })}</div>
                 </section>
               )}
 
@@ -709,7 +763,7 @@ function App() {
                                 <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                   <td style={{ padding: 8 }}>{u.name}</td>
                                   <td style={{ padding: 8 }}>{u.email}</td>
-                                  <td style={{ padding: 8 }}>{u.plan === 'free' ? 'Starter' : u.plan}</td>
+                                  <td style={{ padding: 8 }}>{u.plan === 'free' ? 'Gratis' : u.plan}</td>
                                   <td style={{ padding: 8 }}>{u.email_verified ? 'Sí' : 'No'}</td>
                                 </tr>
                               ))}
@@ -747,7 +801,7 @@ function App() {
                     </div>
                   ) : (
                     <section className="report-card" style={{ padding: 24 }}>
-                      <p>Inicia sesión con tu cuenta de administrador (`joelvalere23@gmail.com`) y pulsa <strong>Actualizar datos</strong> para ver la base de datos en vivo.</p>
+                      <p>Inicia sesión con una cuenta autorizada mediante la variable <code>ADMIN_EMAILS</code> y pulsa <strong>Actualizar datos</strong> para ver la base de datos en vivo.</p>
                     </section>
                   )}
                 </section>
@@ -760,6 +814,13 @@ function App() {
                     <div><ShieldCheck size={20} /><div><h3>Privacidad y seguridad</h3><p>Las sesiones usan cookies HTTP-only. Los tokens de Google permanecen cifrados con AES-256-GCM y solo se solicitan permisos de lectura.</p></div></div>
                     <div><BarChart3 size={20} /><div><h3>Estado del sistema</h3><p>{googleConnected ? 'Google conectado.' : 'Google pendiente de configuración o autorización.'}</p></div></div>
                   </div>
+                  {user && <section className="report-card account-data-actions">
+                    <div><h2>Datos de la cuenta</h2><p>Descarga una copia de tus datos o elimina la cuenta y la información asociada.</p></div>
+                    <div className="account-data-buttons">
+                      <button className="quiet-button" onClick={exportAccountData} disabled={accountActionLoading}>Exportar mis datos</button>
+                      <button className="danger-button" onClick={deleteAccount} disabled={accountActionLoading}>Eliminar cuenta y datos</button>
+                    </div>
+                  </section>}
                 </section>
               )}
             </div>
@@ -779,8 +840,8 @@ function App() {
             </div>
             <p style={{ fontSize: 14, lineHeight: 1.6, color: '#334155' }}>
               {legalDoc === 'privacy'
-                ? 'BUSINESS X-RAY procesa únicamente las URLs públicas solicitadas por el usuario y los datos autorizados explícitamente (Google Search Console, Analytics 4 y datos financieros aportados por el propietario). Los tokens OAuth se cifran en servidor con AES-256-GCM y nunca se comparten con terceros ni se usan para entrenar modelos públicos.'
-                : 'El uso de BUSINESS X-RAY está destinado al análisis empresarial basado en evidencias observables y datos autorizados. Los diagnósticos de IA distinguen hechos verificados de hipótesis y no sustituyen auditorías contables o asesoría jurídica formal.'}
+                ? 'Borrador informativo pendiente de revisión legal. El servicio puede procesar URL públicas, informes guardados, datos de cuenta y, si los autorizas, información de proveedores conectados. Consulta la política aprobada y los datos del responsable antes de usarlo con información personal o confidencial.'
+                : 'Borrador informativo pendiente de revisión legal. Los resultados dependen de las fuentes disponibles y no son asesoramiento financiero, contable, jurídico ni garantía de resultados comerciales. Consulta las condiciones definitivas y al responsable antes de contratar.'}
             </p>
           </div>
         </div>

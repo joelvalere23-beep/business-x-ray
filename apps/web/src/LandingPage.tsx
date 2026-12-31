@@ -172,16 +172,16 @@ const COPY: Record<Lang, {
     login: 'Login',
     register: 'Registro',
     dashboard: 'Ir al Dashboard',
-    statusPill: 'MOTOR DE ESCANEO EMPRESARIAL ACTIVO · 12 MÓDULOS LISTOS',
+    statusPill: '12 MÓDULOS DISPONIBLES · COBERTURA SEGÚN FUENTES',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
-    heroSub: 'Plataforma de diagnóstico corporativo impulsado por IA. Analiza en tiempo real la salud digital, operativa, financiera y competitiva de cualquier empresa con evidencia verificable.',
+    heroSub: 'Explora señales públicas de sitios web y, cuando estén configuradas y autorizadas, fuentes externas. Cada informe indica evidencia, cobertura y limitaciones; no sustituye una auditoría empresarial.',
     searchPlaceholder: 'Introduce URL HTTPS o nombre comercial',
     countryLabel: 'País',
     sectorLabel: 'Sector',
     startBtn: 'START BUSINESS DIAGNOSTIC',
     stat1Label: 'Módulos de diagnóstico activos',
-    stat2Label: 'Evidencia HTML + Gemini IA',
-    stat3Label: 'Tiempo medio de escaneo',
+    stat2Label: 'Fuentes sujetas a disponibilidad',
+    stat3Label: 'Duración según la fuente',
     modulesEyebrow: 'ARQUITECTURA MODULAR',
     modulesTitle: '12 Módulos de Inteligencia',
     modulesSub: 'Cada diagnóstico activa motores especializados para entregar una radiografía integral con hechos, señales observadas e hipótesis trazables.',
@@ -202,16 +202,16 @@ const COPY: Record<Lang, {
     login: 'Anmelden',
     register: 'Registrieren',
     dashboard: 'Zum Dashboard',
-    statusPill: 'UNTERNEHMENSSCAN-ENGINE AKTIV · 12 MODULE BEREIT',
+    statusPill: '12 MODULE VERFÜGBAR · ABDECKUNG ABHÄNGIG VON QUELLEN',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
-    heroSub: 'KI-gestützte Unternehmensdiagnose-Plattform. Analysieren Sie digitale, operative, finanzielle und wettbewerbliche Signale in Echtzeit mit überprüfbaren Belegen.',
+    heroSub: 'Untersuchen Sie öffentliche Website-Signale und, sofern eingerichtet und autorisiert, externe Quellen. Jeder Bericht weist Belege, Abdeckung und Einschränkungen aus und ersetzt kein vollständiges Unternehmens-Audit.',
     searchPlaceholder: 'HTTPS-URL oder Firmennamen eingeben',
     countryLabel: 'Land',
     sectorLabel: 'Branche',
     startBtn: 'DIAGNOSE STARTEN',
     stat1Label: 'Aktive Diagnosemodule',
-    stat2Label: 'HTML-Belege + Gemini KI',
-    stat3Label: 'Durchschnittliche Scanzeit',
+    stat2Label: 'Quellen je nach Verfügbarkeit',
+    stat3Label: 'Dauer abhängig von der Quelle',
     modulesEyebrow: 'MODULARE ARCHITEKTUR',
     modulesTitle: '12 Intelligenz-Module',
     modulesSub: 'Jede Diagnose aktiviert spezialisierte Engines für eine 360-Grad-Analyse mit nachvollziehbaren Fakten und Empfehlungen.',
@@ -232,16 +232,16 @@ const COPY: Record<Lang, {
     login: 'Login',
     register: 'Sign Up',
     dashboard: 'Open Dashboard',
-    statusPill: 'ENTERPRISE SCAN ENGINE ACTIVE · 12 MODULES READY',
+    statusPill: '12 MODULES AVAILABLE · COVERAGE DEPENDS ON SOURCES',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
-    heroSub: 'AI-powered corporate diagnostic platform. Analyze any business digital, operational, financial, and competitive health in real time with verifiable evidence.',
+    heroSub: 'Explore public website signals and, when configured and authorized, external sources. Each report states its evidence, coverage, and limitations; it is not a complete business audit.',
     searchPlaceholder: 'Enter HTTPS URL or business name',
     countryLabel: 'Country',
     sectorLabel: 'Sector',
     startBtn: 'START BUSINESS DIAGNOSTIC',
     stat1Label: 'Active diagnostic modules',
-    stat2Label: 'HTML Evidence + Gemini AI',
-    stat3Label: 'Average scan time',
+    stat2Label: 'Sources depend on availability',
+    stat3Label: 'Duration depends on sources',
     modulesEyebrow: 'MODULAR ARCHITECTURE',
     modulesTitle: '12 Intelligence Modules',
     modulesSub: 'Every diagnostic runs specialized engines to deliver a complete X-ray separating observed facts from AI hypotheses.',
@@ -296,16 +296,16 @@ export default function LandingPage({
 
   const faqs = [
     {
-      q: '¿Qué fuentes de datos analiza BUSINESS X-RAY durante un diagnóstico?',
-      a: 'Cruza señales públicas digitales en tiempo real (HTML, SEO técnico, estructura, rendimiento y PageSpeed), fichas de Google Places, datos autorizados de Google Search Console / Analytics 4 y modelos Gemini IA sin inventar datos privados.',
+      q: '¿Qué fuentes puede analizar BUSINESS X-RAY durante un diagnóstico?',
+      a: 'El análisis revisa señales observables de páginas HTTPS públicas. Google Places, Search Console, Analytics y Gemini dependen de que el proveedor esté configurado, disponible y, para datos privados, autorizado por el titular.'
     },
     {
-      q: '¿Cuánto tiempo tarda en generarse el informe de los 12 Módulos?',
-      a: 'El escaneo técnico se completa en menos de 45 segundos. Una vez finalizado, puedes explorar los 12 módulos interactivos, guardar el informe en tu cuenta o exportarlo en JSON / PDF.',
+      q: '¿Cuánto tarda un análisis?',
+      a: 'La duración varía según el sitio consultado y los proveedores externos disponibles. El informe indica las fuentes y limitaciones que se aplicaron.'
     },
     {
-      q: '¿Puedo analizar a mis competidores directos con la misma precisión?',
-      a: 'Sí. Introduce la URL HTTPS o el nombre comercial de cualquier competidor para ejecutar Competitor Intelligence o buscar su ficha pública en Google Places.',
+      q: '¿Puedo comparar un competidor?',
+      a: 'El módulo comparativo puede contrastar señales HTML públicas si proporcionas la URL HTTPS de ambos sitios. No accede a ventas, conversiones ni información interna de terceros.'
     },
     {
       q: '¿Cómo garantizan la seguridad y confidencialidad de los diagnósticos?',
@@ -427,11 +427,11 @@ export default function LandingPage({
               <span>{t.stat1Label}</span>
             </div>
             <div>
-              <strong>100%</strong>
+              <strong>HTML</strong>
               <span>{t.stat2Label}</span>
             </div>
             <div>
-              <strong>&lt; 45s</strong>
+              <strong>Variable</strong>
               <span>{t.stat3Label}</span>
             </div>
           </div>
@@ -482,19 +482,19 @@ export default function LandingPage({
           <div className="bx-pricing-grid">
             <div className="bx-plan-card">
               <div>
-                <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>STARTER</h3>
-                <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Acceso inicial a diagnósticos reales</p>
+                <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>GRATIS</h3>
+                <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Empieza con diagnósticos públicos</p>
                 <div className="bx-plan-price">
-                  <strong>2,99€</strong><span>/mes</span>
+                  <strong>0€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>5 análisis completos/mes</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>3 análisis al mes</span></li>
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Historial de informes</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Exportación JSON y PDF</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Exportación JSON</span></li>
                 </ul>
               </div>
               <button type="button" className="bx-btn-ghost" style={{ border: '1px solid #c5c6ce', width: '100%' }} onClick={user ? onEnterDashboard : onOpenAuth}>
-                Elegir STARTER
+                Empezar gratis
               </button>
             </div>
 

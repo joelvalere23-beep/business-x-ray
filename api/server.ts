@@ -212,6 +212,40 @@ async function enforceGuestAnalysisQuota(req: express.Request, res: express.Resp
   finally { client.release(); }
   return true;
 }
+async function reserveModuleAnalysisQuota(req: express.Request, res: express.Response) {
+  if (!pool) return true;
+  const token = req.cookies?.session;
+  if (token) {
+    try {
+      const user = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string };
+      const active = await pool.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [user.sid, user.sub]);
+      if (active.rows.length) {
+        if (!ready(res) || !(await enforceAnalysisQuota(user.sub, res))) return false;
+        res.locals.analysisUser = user.sub;
+        return true;
+      }
+    } catch (error) {
+      if ((error as Error).name !== 'JsonWebTokenError' && (error as Error).name !== 'TokenExpiredError') {
+        res.status(500).json({ error: 'No se pudo comprobar el límite del plan.' });
+        return false;
+      }
+    }
+  }
+  return enforceGuestAnalysisQuota(req, res);
+}
+function trackAnalysisQuota(res: express.Response) {
+  if (!pool || !res.locals.analysisReservation) return;
+  const original = res.end.bind(res);
+  const chunks: Buffer[] = [];
+  res.end = ((chunk?: any, ...args: any[]) => {
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    let report: any = null;
+    try { if (chunks.length) report = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { report = null; }
+    const reservation = res.locals.analysisReservation as { id: string; userId?: string; bucketKey?: string; periodStart: string } | undefined;
+    if (reservation) void finalizeAnalysisReservation(reservation, res.statusCode === 200 && Boolean(report?.id)).catch(() => console.error('Analysis quota finalization failed'));
+    return original(chunk, ...args);
+  }) as typeof res.end;
+}
 async function finalizeAnalysisReservation(reservation: { id: string; userId?: string; bucketKey?: string; periodStart: string }, succeeded: boolean) {
   const client = await pool!.connect();
   try {
@@ -418,26 +452,35 @@ app.post('/api/auth/logout', async (req, res) => {
 app.delete('/api/account', requireUser, async (_req, res) => {
   const userId = (res.locals.user as { sub: string }).sub;
   try {
+    const subscription = (await pool!.query('SELECT stripe_subscription_id FROM subscriptions WHERE user_id=$1', [userId])).rows[0]?.stripe_subscription_id;
+    if (subscription && process.env.STRIPE_SECRET_KEY) {
+      const result = await stripeRequest(process.env.STRIPE_SECRET_KEY, `/subscriptions/${subscription}`, 'DELETE').catch(() => null);
+      if (!result) return res.status(502).json({ error: 'No se pudo cancelar la suscripción. Adminístrala en facturación antes de eliminar la cuenta.' });
+    }
     const stripeCustomer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [userId])).rows[0]?.stripe_customer_id;
     if (stripeCustomer && process.env.STRIPE_SECRET_KEY) {
-      const subscription = (await pool!.query('SELECT stripe_subscription_id FROM subscriptions WHERE user_id=$1', [userId])).rows[0]?.stripe_subscription_id;
-      if (subscription) await stripeRequest(process.env.STRIPE_SECRET_KEY!, `/subscriptions/${subscription}`, 'DELETE').catch(() => undefined);
-      await stripeRequest(process.env.STRIPE_SECRET_KEY!, `/customers/${stripeCustomer}`, 'DELETE').catch(() => undefined);
+      await stripeRequest(process.env.STRIPE_SECRET_KEY, `/customers/${stripeCustomer}`, 'DELETE').catch(() => undefined);
     }
     const integration = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
-    if (integration) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: decryptRefreshToken(integration.refresh_token_ciphertext) }) }).catch(() => undefined);
+    if (integration) {
+      try {
+        const refreshToken = decryptRefreshToken(integration.refresh_token_ciphertext);
+        await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }) }).catch(() => undefined);
+      } catch { console.error('Google token revocation skipped because decryption failed'); }
+    }
     await pool!.query('DELETE FROM users WHERE id=$1', [userId]); res.clearCookie('session', { path: '/' }); res.status(204).end();
   } catch { res.status(500).json({ error: 'No se pudo eliminar la cuenta. Contacta al soporte.' }); }
 });
 app.get('/api/account/export', requireUser, async (_req, res) => {
   const userId = (res.locals.user as { sub: string }).sub;
   try {
-    const [user, reports, businesses] = await Promise.all([
+    const [user, reports, businesses, authorizedBusinessData] = await Promise.all([
       pool!.query('SELECT id,email,name,created_at FROM users WHERE id=$1', [userId]),
       pool!.query('SELECT id,status,payload,source_status,created_at,completed_at FROM reports WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
       pool!.query('SELECT id,name,website,sector,country,goal,created_at FROM businesses WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
+      pool!.query('SELECT kind,payload,source,retrieved_at FROM authorized_business_data WHERE user_id=$1 ORDER BY retrieved_at DESC', [userId]),
     ]);
-    res.setHeader('Content-Disposition', 'attachment; filename="business-x-ray-data.json"').json({ exportedAt: new Date().toISOString(), user: user.rows[0], reports: reports.rows, businesses: businesses.rows });
+    res.setHeader('Content-Disposition', 'attachment; filename="business-x-ray-data.json"').json({ exportedAt: new Date().toISOString(), user: user.rows[0], reports: reports.rows, businesses: businesses.rows, authorizedBusinessData: authorizedBusinessData.rows });
   } catch { res.status(500).json({ error: 'No se pudieron exportar los datos.' }); }
 });
 
@@ -484,6 +527,9 @@ const MODULE_CATEGORIES: Record<string, { title: string; categories?: string[] }
   '12': { title: 'Voz y gestión telefónica' }
 };
 app.post('/api/analyze/module', async (req, res) => {
+  if (!(await distributedLimit(req, res, 'analyze_module', 8, 60))) return;
+  if (!(await reserveModuleAnalysisQuota(req, res))) return;
+  trackAnalysisQuota(res);
   const parsed = z.object({
     url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)),
     module: z.enum(['01','02','03','04','05','06','07','08','09','10','11','12']),
@@ -754,6 +800,9 @@ app.post('/api/leads/consultation', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Revisa tu nombre y correo electrónico.' });
 
   const lead = parsed.data;
+  if (!pool && !(process.env.RESEND_API_KEY && process.env.CONSULTATION_TO_EMAIL)) {
+    return res.status(503).json({ error: 'El formulario de contacto no tiene un canal de almacenamiento o notificación configurado.' });
+  }
   try {
     if (pool) {
       await pool.query(`CREATE TABLE IF NOT EXISTS consultation_requests (
@@ -774,15 +823,17 @@ app.post('/api/leads/consultation', async (req, res) => {
         [lead.name, lead.email, lead.phone, lead.company, lead.website, lead.score, JSON.stringify(lead.selectedImprovements), lead.notes]
       );
     }
-    const notifyTo = process.env.CONSULTATION_TO_EMAIL || 'alnel2310@businessxray.es';
+    const notifyTo = process.env.CONSULTATION_TO_EMAIL;
     if (process.env.RESEND_API_KEY && notifyTo) {
+      const subjectLabel = (lead.company || lead.website || 'Consulta').replace(/[\r\n]+/g, ' ').slice(0, 160);
       await sendTransactionalEmail(
         notifyTo,
-        `Nueva solicitud de mejora: ${lead.company || lead.website} (${lead.score}/100)`,
-        `<p><strong>Cliente:</strong> ${lead.name} (${lead.email}${lead.phone ? ` · ${lead.phone}` : ''})</p>
-         <p><strong>Web:</strong> ${lead.website} · <strong>Score:</strong> ${lead.score}/100</p>
-         <p><strong>Mejoras seleccionadas:</strong> ${lead.selectedImprovements.join(', ') || 'General'}</p>
-         <p><strong>Notas:</strong> ${lead.notes || '-'}</p>`
+        `Nueva solicitud de mejora: ${subjectLabel} (${lead.score}/100)`,
+        `<p><strong>Cliente:</strong> ${escapeHtml(lead.name)} (${escapeHtml(lead.email)}${lead.phone ? ` · ${escapeHtml(lead.phone)}` : ''})</p>
+         <p><strong>Empresa:</strong> ${escapeHtml(lead.company || '-')}</p>
+         <p><strong>Web:</strong> ${escapeHtml(lead.website || '-')} · <strong>Score:</strong> ${lead.score}/100</p>
+         <p><strong>Mejoras seleccionadas:</strong> ${escapeHtml(lead.selectedImprovements.join(', ') || 'General')}</p>
+         <p><strong>Notas:</strong> ${escapeHtml(lead.notes || '-')}</p>`
       ).catch(() => undefined);
     }
     res.status(201).json({ ok: true });
@@ -884,7 +935,7 @@ app.post('/api/analyze', async (req, res) => {
 });
 
 const PLANS = {
-  free: { name: 'Starter', price: 2.99, currency: 'EUR', interval: 'month', limit: 5, features: ['5 análisis al mes', 'Historial de informes', 'Exportación JSON y PDF'] },
+  free: { name: 'Gratis', price: 0, currency: 'EUR', interval: 'month', limit: 3, features: ['3 análisis al mes', 'Historial de informes', 'Exportación JSON'] },
   pro: { name: 'Pro', price: 19, currency: 'EUR', interval: 'month', limit: 30, priceEnv: 'STRIPE_PRICE_PRO', features: ['30 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
   business: { name: 'Business', price: 49, currency: 'EUR', interval: 'month', limit: 150, priceEnv: 'STRIPE_PRICE_BUSINESS', features: ['150 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
 };
@@ -892,7 +943,7 @@ const PLANS = {
 app.get('/api/admin/overview', requireUser, async (_req, res) => {
   if (!ready(res)) return;
   const user = res.locals.user as { sub: string; email: string };
-  const adminEmails = (process.env.ADMIN_EMAILS || 'joelvalere23@gmail.com').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
   if (!adminEmails.includes(user.email.toLowerCase())) {
     return res.status(403).json({ error: 'Acceso restringido a administradores.' });
   }
@@ -1022,21 +1073,21 @@ app.get('/api/business/authorized-data', requireUser, async (_req, res) => {
     res.json({ data: rows });
   } catch { res.status(500).json({ error: 'No se pudieron consultar los datos autorizados.' }); }
 });
-app.get('/api/integrations/google/gsc/sites', requireUser, async (_req, res) => {
+app.get('/api/integrations/google/gsc/sites', requireUser, requirePaidPlan, async (_req, res) => {
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const data = await google.searchconsole({ version: 'v1', auth: oauth }).sites.list(); res.json({ sites: data.data.siteEntry || [] }); }
   catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Search Console.' }); }
 });
-app.post('/api/integrations/google/gsc/query', requireUser, async (req, res) => {
+app.post('/api/integrations/google/gsc/query', requireUser, requirePaidPlan, async (req, res) => {
   const parsed = z.object({ siteUrl: z.string().max(500).refine((value) => value.startsWith('sc-domain:') || /^https:\/\//.test(value)), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date'])).max(2).default(['query']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad, rango de fechas y dimensiones no válidos.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const { siteUrl, ...body } = parsed.data; const result = await google.searchconsole({ version: 'v1', auth: oauth }).searchanalytics.query({ siteUrl, requestBody: body }); res.json({ rows: result.data.rows || [], retrievedAt: new Date().toISOString(), source: 'Google Search Console' }); }
   catch { res.status(502).json({ error: 'No se pudieron consultar los datos de Search Console.' }); }
 });
-app.get('/api/integrations/google/ga/accounts', requireUser, async (_req, res) => {
+app.get('/api/integrations/google/ga/accounts', requireUser, requirePaidPlan, async (_req, res) => {
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsadmin({ version: 'v1beta', auth: oauth }).accountSummaries.list({ pageSize: 100 }); res.json({ accounts: result.data.accountSummaries || [] }); }
   catch { res.status(502).json({ error: 'No se pudieron cargar las propiedades de Analytics.' }); }
 });
-app.post('/api/integrations/google/ga/report', requireUser, async (req, res) => {
+app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, async (req, res) => {
   const parsed = z.object({ propertyId: z.string().regex(/^properties\/\d+$/), startDate: z.string().max(30), endDate: z.string().max(30), dimensions: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).max(4).default(['date']), metrics: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).min(1).max(5).default(['activeUsers']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad y periodo de Analytics no válidos.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsdata({ version: 'v1beta', auth: oauth }).properties.runReport({ property: parsed.data.propertyId, requestBody: { dateRanges: [{ startDate: parsed.data.startDate, endDate: parsed.data.endDate }], dimensions: parsed.data.dimensions.map((name) => ({ name })), metrics: parsed.data.metrics.map((name) => ({ name })), limit: '1000' } }); res.json({ report: result.data, retrievedAt: new Date().toISOString(), source: 'Google Analytics 4' }); }
