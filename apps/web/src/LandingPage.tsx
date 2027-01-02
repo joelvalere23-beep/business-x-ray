@@ -265,6 +265,7 @@ type Props = {
   onStartDiagnostic: (input: string, country: string, sector: string) => void;
   onSelectModule: (mod: LandingModuleItem) => void;
   onCheckoutPlan: (plan: 'pro' | 'business') => void;
+  billingAvailable: boolean;
   onOpenAiAssistant: () => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
 };
@@ -279,6 +280,7 @@ export default function LandingPage({
   onStartDiagnostic,
   onSelectModule,
   onCheckoutPlan,
+  billingAvailable,
   onOpenAiAssistant,
   onOpenLegal,
 }: Props) {
@@ -511,8 +513,8 @@ export default function LandingPage({
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Google con conexión autorizada activa</span></li>
                 </ul>
               </div>
-              <button type="button" className="bx-btn-primary" style={{ width: '100%' }} onClick={() => onCheckoutPlan('pro')}>
-                Seleccionar PRO
+              <button type="button" className="bx-btn-primary" style={{ width: '100%' }} onClick={() => onCheckoutPlan('pro')} disabled={!billingAvailable}>
+                {billingAvailable ? 'Seleccionar PRO' : 'Pagos no habilitados'}
               </button>
             </div>
 
@@ -530,8 +532,8 @@ export default function LandingPage({
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Google, Places y Gemini sujetos a configuración</span></li>
                 </ul>
               </div>
-              <button type="button" className="bx-btn-gold" onClick={() => onCheckoutPlan('business')}>
-                Activar BUSINESS
+              <button type="button" className="bx-btn-gold" onClick={() => onCheckoutPlan('business')} disabled={!billingAvailable}>
+                {billingAvailable ? 'Activar BUSINESS' : 'Pagos no habilitados'}
               </button>
             </div>
 

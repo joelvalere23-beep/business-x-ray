@@ -49,6 +49,17 @@ Fuentes: [precios de Neon](https://neon.com/pricing), [recuperación y snapshots
 4. Probar los recorridos afectados con cuentas y datos de prueba, sin cargos reales. Registrar fecha, entorno, resultado y limitaciones, sin datos sensibles.
 5. Revisar `git status` y guardar los cambios y la documentación en el repositorio mediante el flujo de revisión y publicación acordado. Un despliegue no equivale por sí solo a un commit o a un push.
 
+## Copia local de base de datos
+
+Con PostgreSQL y `pg_dump` instalados, puede crearse una copia custom sin incluir datos sensibles en Git:
+
+```powershell
+$env:DATABASE_URL = "postgresql://..."
+& scripts/backup-database.ps1
+```
+
+El archivo se guarda en `.backups/`. Esta copia no sustituye un destino independiente, cifrado, ni prueba de restauración en una base aislada.
+
 ## Alta y proveedores de identidad
 
 El registro por correo guarda nombre, correo, contraseña cifrada y nombre de empresa opcional. El correo debe verificarse antes del inicio de sesión. El usuario queda identificado por su nombre en la sesión y en la barra lateral.

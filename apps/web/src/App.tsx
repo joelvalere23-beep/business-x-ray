@@ -68,6 +68,11 @@ function App() {
   const [adminLoading, setAdminLoading] = useState(false);
   const [accountActionLoading, setAccountActionLoading] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [billingAvailable, setBillingAvailable] = useState(false);
+  const [consentChoice, setConsentChoice] = useState<'accepted' | 'rejected' | null>(() => {
+    const stored = window.localStorage.getItem('bx_consent');
+    return stored === 'accepted' || stored === 'rejected' ? stored : null;
+  });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -85,7 +90,13 @@ function App() {
     }
     if (params.has('reset')) setAuthOpen(true);
 
-    fetch('/api/billing/plans').then(r => r.json()).then(d => setPlans(d.plans || {})).catch(() => setPlans({}));
+    fetch('/api/billing/plans').then(r => r.json()).then(d => {
+      setPlans(d.plans || {});
+      setBillingAvailable(Boolean(d.available));
+    }).catch(() => {
+      setPlans({});
+      setBillingAvailable(false);
+    });
     fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => {
       setUser(d?.user || null);
       setIsAdmin(Boolean(d?.isAdmin));
@@ -370,6 +381,10 @@ function App() {
   };
 
   const checkout = async (plan: 'pro' | 'business') => {
+    if (!billingAvailable) {
+      setNotice('Los pagos todavía no están habilitados. Puedes usar el producto mientras mantenemos el piloto sin cobros.');
+      return;
+    }
     if (!user) { setAuthOpen(true); setNotice('Inicia sesión antes de elegir un plan.'); return; }
     const response = await fetch('/api/billing/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan }) });
     const data = await response.json();
@@ -511,6 +526,7 @@ function App() {
           onStartDiagnostic={handleLandingStart}
           onSelectModule={handleSelectModuleFromLanding}
           onCheckoutPlan={checkout}
+          billingAvailable={billingAvailable}
           onOpenAiAssistant={() => setAiOpen(true)}
           onOpenLegal={(doc) => setLegalDoc(doc)}
         />
@@ -906,6 +922,17 @@ function App() {
                 ? 'Borrador informativo pendiente de revisión legal. El servicio puede procesar URL públicas, informes guardados, datos de cuenta y, si los autorizas, información de proveedores conectados. Consulta la política aprobada y los datos del responsable antes de usarlo con información personal o confidencial.'
                 : 'Borrador informativo pendiente de revisión legal. Los resultados dependen de las fuentes disponibles y no son asesoramiento financiero, contable, jurídico ni garantía de resultados comerciales. Consulta las condiciones definitivas y al responsable antes de contratar.'}
             </p>
+          </div>
+        </div>
+      )}
+      {!consentChoice && (
+        <div style={{ position: 'fixed', left: 18, right: 18, bottom: 18, zIndex: 85, maxWidth: 620, margin: '0 auto', background: '#0f213e', color: '#fff', borderRadius: 12, padding: '16px 18px', boxShadow: '0 18px 50px rgba(15,33,62,.28)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+            Usamos una cookie esencial de sesión y almacenamiento local para recordar preferencias y la elección de consentimiento. No usamos publicidad ni análisis de terceros sin configuración.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <button type="button" onClick={() => { window.localStorage.setItem('bx_consent', 'rejected'); setConsentChoice('rejected'); }} style={{ border: '1px solid rgba(255,255,255,.35)', borderRadius: 8, background: 'transparent', color: '#fff', padding: '9px 12px', cursor: 'pointer' }}>Solo esencial</button>
+            <button type="button" onClick={() => { window.localStorage.setItem('bx_consent', 'accepted'); setConsentChoice('accepted'); }} style={{ border: 0, borderRadius: 8, background: '#fed65b', color: '#241a00', padding: '9px 12px', fontWeight: 800, cursor: 'pointer' }}>Aceptar</button>
           </div>
         </div>
       )}

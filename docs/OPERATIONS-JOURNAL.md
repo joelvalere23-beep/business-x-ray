@@ -19,6 +19,15 @@ Datos o secretos incluidos: ninguno
 ## 2 de enero de 2027
 
 ```text
+Entorno: local
+Cambio: se añadieron controles explícitos de disponibilidad de pagos, aviso de consentimiento esencial, script de copia PostgreSQL y documentación de restauración pendiente.
+Prueba ejecutada: npm test, npm run build y docker compose config.
+Resultado: 4 pruebas aprobadas; compilación aprobada; Docker Compose válido con PostgreSQL 16 enlazado únicamente a 127.0.0.1.
+Pendiente: destino externo cifrado, restauración aislada, aprobación legal, credenciales externas y pruebas con cuentas reales.
+Datos o secretos incluidos: ninguno
+```
+
+```text
 Entorno: local y producción
 Cambio: se añadió historial de conversación al asistente Gemini y se corrigió la validación de fechas de GA4. La clave se configuró como secreto de producción en Vercel y el modelo confirmado fue gemini-3.5-flash-lite.
 Prueba ejecutada: npm test, npm run build, despliegue con Vercel, /api/health, /robots.txt, /sitemap.xml y /api/ai/chat.
