@@ -13,9 +13,10 @@ La elección permite fijar formatos y moneda para el piloto. No demuestra ajuste
 
 | Plan | Precio orientativo | Límite mensual | Oferta |
 | --- | ---: | ---: | --- |
-| Gratis | 0 EUR | 3 análisis | Historial de informes y exportación |
-| Pro | 19 EUR/mes | 30 análisis | Google Search Console y Analytics de solo lectura |
-| Business | 49 EUR/mes | 150 análisis | Funciones Pro y mayor volumen de análisis |
+| Prueba gratis | 0 EUR | 2 análisis | Informe público básico e exportación JSON |
+| Pro | 19,99 EUR/mes | 30 análisis | 12 módulos con alcance ampliado |
+| Business | 49,99 EUR/mes | 300 análisis | Todos los módulos y integraciones disponibles |
+| Enterprise | 99,99 EUR/mes | Sin límite práctico | Todos los módulos y asistencia personalizada |
 
 Los importes no incluyen impuestos hasta que Stripe Tax esté configurado y probado para cada ubicación. Los precios de Stripe deben ser recurrentes, mensuales, en EUR, y sus IDs deben corresponder a estos planes. El acceso a Google Search Console y Analytics se limita en el backend a planes Pro/Business activos. El historial cloud y exportación están disponibles para cuentas gratuitas durante el piloto.
 

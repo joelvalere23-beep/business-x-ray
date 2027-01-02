@@ -20,6 +20,15 @@ Datos o secretos incluidos: ninguno
 
 ```text
 Entorno: local
+Cambio: se separaron 4 planes comerciales: Prueba gratuita con 2 análisis, Pro 19,99 EUR, Business 49,99 EUR y Enterprise 99,99 EUR con asistencia personalizada.
+Prueba ejecutada: npm test y npm run build.
+Resultado: 4 pruebas aprobadas y compilación correcta con backend, tarjetas y cuotas actualizadas.
+Pendiente: crear los cuatro productos/precios en Stripe y desplegar después de validar la facturación.
+Datos o secretos incluidos: ninguno
+```
+
+```text
+Entorno: local
 Cambio: Ajustes completados con edición persistente de nombre y empresa, selección de idioma, reinicio de consentimiento, estado y desconexión de Google y cierre de sesión.
 Prueba ejecutada: npm test y npm run build.
 Resultado: 4 pruebas aprobadas y compilación de cliente/API correcta.

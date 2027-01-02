@@ -40,7 +40,7 @@ El informe debe incluir:
 - Análisis real de una URL HTTPS, búsqueda opcional de ficha por Google Places (New) y datos privados de Google con OAuth de solo lectura y solo para suscripción Pro/Business activa.
 - Registro con verificación de correo, recuperación, sesiones revocables, informes en nube aislados por propietario, cuotas, exportación y borrado.
 - Suscripciones con Stripe Checkout/portal, actualización de estado por webhook y Stripe Tax.
-- Mercado piloto propuesto: España, microempresas de servicios, EUR. Precios de prueba: Gratis 3, Pro 30 por 19 EUR/mes, Business 150 por 49 EUR/mes.
+- Mercado piloto propuesto: España, microempresas de servicios, EUR. Prueba gratuita: 2 análisis; Pro: 30 por 19,99 EUR/mes; Business: 300 por 49,99 EUR/mes; Enterprise: sin límite práctico y asistencia personalizada por 99,99 EUR/mes.
 
 La implementación no sustituye la validación del mercado ni la configuración de credenciales de proveedores. Ver [COMMERCIAL-PILOT.md](COMMERCIAL-PILOT.md) y [GO-LIVE-CHECKLIST.md](GO-LIVE-CHECKLIST.md).
 

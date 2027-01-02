@@ -43,7 +43,7 @@ function App() {
   const [savedReports, setSavedReports] = useState<Report[]>([]);
   const [plans, setPlans] = useState<Record<string, Plan>>({});
   const [accountPlan, setAccountPlan] = useState('free');
-  const [accountUsage, setAccountUsage] = useState({ used: 0, limit: 3 });
+  const [accountUsage, setAccountUsage] = useState({ used: 0, limit: 2 });
   const [placeName, setPlaceName] = useState('');
   const [placeLocation, setPlaceLocation] = useState('');
   const [places, setPlaces] = useState<Place[]>([]);
@@ -304,7 +304,7 @@ function App() {
     setGscData(null);
     setGaData(null);
     setAccountPlan('free');
-    setAccountUsage({ used: 0, limit: 3 });
+    setAccountUsage({ used: 0, limit: 2 });
   };
 
   const logout = async () => {
@@ -388,7 +388,7 @@ function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const checkout = async (plan: 'pro' | 'business') => {
+  const checkout = async (plan: 'pro' | 'business' | 'enterprise') => {
     if (!billingAvailable) {
       setNotice('Los pagos todavía no están habilitados. Puedes usar el producto mientras mantenemos el piloto sin cobros.');
       return;
@@ -838,7 +838,7 @@ function App() {
               {view === 'billing' && (
                 <section>
                   <div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan === 'free' ? 'Gratis' : plans[accountPlan]?.name || accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div>
-                  <div className="plan-grid">{(['free', 'pro', 'business'] as const).map((key) => { const plan = plans[key]; if (!plan) return null; return <article className={`plan-card ${accountPlan === key ? 'plan-current' : ''}`} key={key}><div><span className="eyebrow">{key === 'free' ? 'GRATIS' : key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature => <li key={feature}><ShieldCheck size={14} />{feature}</li>)}</ul>{key === 'free' ? <button className="quiet-button" disabled={accountPlan === 'free'}>{accountPlan === 'free' ? 'Plan actual' : 'Cambiar a Gratis'}</button> : <button className="primary-button" onClick={() => checkout(key as 'pro' | 'business')}>{accountPlan === key ? 'Plan actual' : 'Elegir plan'}</button>}</article>; })}</div>
+                  <div className="plan-grid">{(['free', 'pro', 'business', 'enterprise'] as const).map((key) => { const plan = plans[key]; if (!plan) return null; const unlimited = key === 'enterprise'; return <article className={`plan-card ${accountPlan === key ? 'plan-current' : ''} ${key === 'enterprise' ? 'enterprise-plan' : ''}`} key={key}><div><span className="eyebrow">{key === 'free' ? 'PRUEBA' : key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price === 0 ? '0' : plan.price.toFixed(2).replace('.', ',')}€</strong><span> / mes</span></div><p>{unlimited ? 'Análisis sin límite práctico' : `${plan.limit} análisis mensuales`}</p><ul>{plan.features.map(feature => <li key={feature}><ShieldCheck size={14} />{feature}</li>)}</ul>{key === 'free' ? <button className="quiet-button" disabled={accountPlan === 'free'}>{accountPlan === 'free' ? 'Plan actual' : 'Cambiar a Prueba'}</button> : <button className="primary-button" onClick={() => checkout(key)}>{accountPlan === key ? 'Plan actual' : 'Elegir plan'}</button>}</article>; })}</div>
                 </section>
               )}
 

@@ -192,7 +192,7 @@ async function enforceAnalysisQuota(userId: string, res: express.Response) {
   const { rows } = await pool!.query('SELECT plan,status FROM subscriptions WHERE user_id=$1', [userId]);
   const subscribed = ['active', 'trialing'].includes(rows[0]?.status);
   const plan = subscribed ? rows[0].plan : 'free';
-  const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
+  const limits: Record<string, number> = { free: 2, pro: 30, business: 300, enterprise: 1000000 };
   const limit = limits[plan] || limits.free;
   const client = await pool!.connect(); const id = randomUUID();
   try {
@@ -221,7 +221,7 @@ async function enforceGuestAnalysisQuota(req: express.Request, res: express.Resp
     const usage = await client.query("SELECT period_start,used FROM guest_analysis_usage WHERE bucket_key=$1 AND period_start=date_trunc('month',NOW())::date FOR UPDATE", [bucketKey]);
     await client.query('DELETE FROM analysis_reservations WHERE expires_at<NOW()');
     const pending = await client.query('SELECT COUNT(*)::int AS count FROM analysis_reservations WHERE quota_key=$1 AND period_start=$2 AND expires_at>NOW()', [bucketKey, usage.rows[0].period_start]);
-    if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= 3) { await client.query('ROLLBACK'); res.status(429).json({ error: 'Has alcanzado los 3 análisis gratuitos de este mes. Crea una cuenta para guardar tus informes.' }); return false; }
+    if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= 2) { await client.query('ROLLBACK'); res.status(429).json({ error: 'Has alcanzado los 2 análisis gratuitos de este mes. Crea una cuenta para continuar.' }); return false; }
     await client.query('INSERT INTO analysis_reservations(id,quota_key,period_start,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'2 minutes\')', [id, bucketKey, usage.rows[0].period_start]);
     await client.query('COMMIT'); res.locals.analysisReservation = { id, bucketKey, periodStart: usage.rows[0].period_start };
   } catch (error) {
@@ -305,7 +305,7 @@ app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: 
         const userId = object.metadata?.userId || (customer ? (await client.query('SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1', [customer])).rows[0]?.user_id : null);
         if (userId) {
           const priceId = object.items?.data?.[0]?.price?.id || null;
-          const plan = priceId && priceId === process.env.STRIPE_PRICE_BUSINESS ? 'business' : priceId && priceId === process.env.STRIPE_PRICE_PRO ? 'pro' : 'free';
+          const plan = priceId && priceId === process.env.STRIPE_PRICE_ENTERPRISE ? 'enterprise' : priceId && priceId === process.env.STRIPE_PRICE_BUSINESS ? 'business' : priceId && priceId === process.env.STRIPE_PRICE_PRO ? 'pro' : 'free';
           const status = event.type === 'customer.subscription.deleted' ? 'canceled' : object.status || 'incomplete';
           await client.query(`INSERT INTO subscriptions(user_id,stripe_subscription_id,stripe_price_id,plan,status,current_period_end,cancel_at_period_end)
             VALUES($1,$2,$3,$4,$5,CASE WHEN $6::bigint IS NULL THEN NULL ELSE to_timestamp($6) END,$7)
@@ -340,7 +340,7 @@ app.get('/api/health', async (_req, res) => {
   const email = validSecret(process.env.RESEND_API_KEY, 're_') && Boolean(process.env.EMAIL_FROM && !process.env.EMAIL_FROM.includes('example.com'));
   const stripeKey = process.env.STRIPE_SECRET_KEY || '';
   const stripeConfigured = /^(sk|rk)_(test|live)_/.test(stripeKey) && !stripeKey.includes('xxxxxxxx');
-  const billing = stripeConfigured && validSecret(process.env.STRIPE_WEBHOOK_SECRET, 'whsec_') && Boolean(process.env.STRIPE_PRICE_PRO && !process.env.STRIPE_PRICE_PRO.includes('xxxxxxxx') && process.env.STRIPE_PRICE_BUSINESS && !process.env.STRIPE_PRICE_BUSINESS.includes('yyyyyyyy'));
+  const billing = stripeConfigured && validSecret(process.env.STRIPE_WEBHOOK_SECRET, 'whsec_') && Boolean(process.env.STRIPE_PRICE_PRO && !process.env.STRIPE_PRICE_PRO.includes('xxxxxxxx') && process.env.STRIPE_PRICE_BUSINESS && !process.env.STRIPE_PRICE_BUSINESS.includes('yyyyyyyy') && process.env.STRIPE_PRICE_ENTERPRISE);
   const googleOAuth = Boolean(process.env.GOOGLE_CLIENT_ID?.endsWith('.apps.googleusercontent.com') && process.env.GOOGLE_CLIENT_SECRET && !process.env.GOOGLE_CLIENT_SECRET.includes('your-google') && process.env.TOKEN_ENCRYPTION_KEY && !process.env.TOKEN_ENCRYPTION_KEY.includes('replace-with'));
   const companySearch = validSecret(process.env.GOOGLE_PLACES_API_KEY, 'AIza');
   const adminConfigured = (process.env.ADMIN_EMAILS || '').split(',').some((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
@@ -437,9 +437,9 @@ app.get('/api/auth/me', requireUser, async (_req, res) => {
       FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id WHERE u.id=$1 AND u.email_verified=TRUE`, [userId]);
     if (!rows.length) return res.status(401).json({ error: 'La cuenta no está disponible.' });
     await schemaReady;
-    const row = rows[0]; const entitled = ['active', 'trialing'].includes(row.subscription_status); const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
+    const row = rows[0]; const entitled = ['active', 'trialing'].includes(row.subscription_status); const limits: Record<string, number> = { free: 2, pro: 30, business: 300, enterprise: 1000000 };
     const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
-    res.json({ user: publicUser(row), isAdmin: adminEmails.includes(String(row.email).toLowerCase()), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 3 } });
+    res.json({ user: publicUser(row), isAdmin: adminEmails.includes(String(row.email).toLowerCase()), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 2 } });
   } catch { res.status(500).json({ error: 'No se pudo cargar la cuenta.' }); }
 });
 app.get('/api/auth/google/start', async (_req, res) => {
@@ -1017,9 +1017,10 @@ app.post('/api/analyze', async (req, res) => {
 });
 
 const PLANS = {
-  free: { name: 'Gratis', price: 0, currency: 'EUR', interval: 'month', limit: 3, features: ['3 análisis al mes', 'Historial de informes', 'Exportación JSON'] },
-  pro: { name: 'Pro', price: 19, currency: 'EUR', interval: 'month', limit: 30, priceEnv: 'STRIPE_PRICE_PRO', features: ['30 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
-  business: { name: 'Business', price: 49, currency: 'EUR', interval: 'month', limit: 150, priceEnv: 'STRIPE_PRICE_BUSINESS', features: ['150 análisis al mes', 'Historial de informes', 'Google Search Console y Analytics'] },
+  free: { name: 'Prueba gratis', price: 0, currency: 'EUR', interval: 'month', limit: 2, features: ['2 análisis al mes', 'Informe público básico', 'Exportación JSON'] },
+  pro: { name: 'Pro', price: 19.99, currency: 'EUR', interval: 'month', limit: 30, priceEnv: 'STRIPE_PRICE_PRO', features: ['30 análisis al mes', '12 módulos con alcance limitado', 'Historial y exportación'] },
+  business: { name: 'Business', price: 49.99, currency: 'EUR', interval: 'month', limit: 300, priceEnv: 'STRIPE_PRICE_BUSINESS', features: ['300 análisis al mes', 'Todos los módulos de revisión', 'Google, Places y Gemini según disponibilidad'] },
+  enterprise: { name: 'Enterprise', price: 99.99, currency: 'EUR', interval: 'month', limit: 1000000, priceEnv: 'STRIPE_PRICE_ENTERPRISE', features: ['Análisis sin límite práctico', 'Todos los módulos', 'Asistencia personalizada'] },
 };
 
 app.get('/api/admin/overview', requireUser, async (_req, res) => {
@@ -1062,11 +1063,15 @@ app.get('/api/admin/overview', requireUser, async (_req, res) => {
     res.status(500).json({ error: 'No se pudo consultar la base de datos de administración.' });
   }
 });
-app.get('/api/billing/plans', (_req, res) => res.json({ market: 'España y mercado hispanohablante piloto', currency: 'EUR', available: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_PRO && process.env.STRIPE_PRICE_BUSINESS), plans: PLANS }));
+app.get('/api/billing/plans', (_req, res) => res.json({ market: 'España y mercado hispanohablante piloto', currency: 'EUR', available: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_PRO && process.env.STRIPE_PRICE_BUSINESS && process.env.STRIPE_PRICE_ENTERPRISE), plans: PLANS }));
 app.post('/api/billing/checkout', requireUser, async (req, res) => {
-  const parsed = z.enum(['pro', 'business']).safeParse(req.body?.plan);
+  const parsed = z.enum(['pro', 'business', 'enterprise']).safeParse(req.body?.plan);
   if (!parsed.success) return res.status(400).json({ error: 'Plan no válido.' });
-  const priceId = parsed.data === 'pro' ? process.env.STRIPE_PRICE_PRO : process.env.STRIPE_PRICE_BUSINESS;
+  const priceId = parsed.data === 'pro'
+    ? process.env.STRIPE_PRICE_PRO
+    : parsed.data === 'business'
+      ? process.env.STRIPE_PRICE_BUSINESS
+      : process.env.STRIPE_PRICE_ENTERPRISE;
   if (!priceId || !process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'El pago no está configurado. Faltan las claves y los precios de Stripe.' });
   if (!ready(res)) return;
   const user = res.locals.user as { sub: string; email: string };

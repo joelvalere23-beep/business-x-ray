@@ -14,7 +14,7 @@ El usuario debe facilitar datos de cuenta correctos, proteger su contraseña y u
 
 ## Suscripciones y facturación
 
-El plan Gratis incluye hasta 3 análisis al mes; Pro, hasta 30 por 19 EUR/mes; Equipo, hasta 150 por 49 EUR/mes. **Estos precios son una propuesta piloto y solo serán oferta vinculante cuando se muestren en Stripe Checkout, con impuestos, moneda, periodicidad, renovación, identidad del vendedor y política de cancelación claramente indicados antes de pagar.** Stripe procesa el pago. El usuario podrá gestionar o cancelar su suscripción mediante el portal de facturación, sujeto a las reglas de consumo obligatorias aplicables. Completar aquí renovaciones, prorrateos, devoluciones, impagos, cancelación, desistimiento y contacto de cobros después de revisión jurídica.
+La prueba gratuita incluye hasta 2 análisis al mes; Pro, hasta 30 por 19,99 EUR/mes; Business, hasta 300 por 49,99 EUR/mes; Enterprise, análisis sin límite práctico y asistencia personalizada por 99,99 EUR/mes. **Estos precios son una propuesta piloto y solo serán oferta vinculante cuando se muestren en Stripe Checkout, con impuestos, moneda, periodicidad, renovación, identidad del vendedor y política de cancelación claramente indicados antes de pagar.** Stripe procesa el pago. El usuario podrá gestionar o cancelar su suscripción mediante el portal de facturación, sujeto a las reglas de consumo obligatorias aplicables. Completar aquí renovaciones, prorrateos, devoluciones, impagos, cancelación, desistimiento y contacto de cobros después de revisión jurídica.
 
 ## Datos de terceros e integraciones
 

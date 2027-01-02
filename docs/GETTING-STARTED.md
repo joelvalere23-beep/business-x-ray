@@ -26,7 +26,7 @@ Los informes de cuentas se sincronizan con la nube y se aíslan por propietario.
 
 ## Activar suscripciones
 
-En Stripe crea planes recurrentes mensuales en EUR con IDs `STRIPE_PRICE_PRO` (19 EUR) y `STRIPE_PRICE_BUSINESS` (49 EUR). Configura Stripe Tax, Checkout, portal y webhooks firmados para `/api/billing/webhook`; establece `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET`. Prueba alta, pago, renovación, impago, cancelación, cambio de plan y borrado antes de publicar.
+En Stripe crea planes recurrentes mensuales en EUR con IDs `STRIPE_PRICE_PRO` (19,99 EUR), `STRIPE_PRICE_BUSINESS` (49,99 EUR) y `STRIPE_PRICE_ENTERPRISE` (99,99 EUR). La prueba gratuita permite 2 análisis mensuales. Configura Stripe Tax, Checkout, portal y webhooks firmados para `/api/billing/webhook`; establece `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET`. Prueba alta, pago, renovación, impago, cancelación, cambio de plan y borrado antes de publicar.
 
 ## Servir versión compilada
 

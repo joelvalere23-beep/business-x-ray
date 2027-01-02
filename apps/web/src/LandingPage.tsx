@@ -264,7 +264,7 @@ type Props = {
   onEnterDashboard: () => void;
   onStartDiagnostic: (input: string, country: string, sector: string) => void;
   onSelectModule: (mod: LandingModuleItem) => void;
-  onCheckoutPlan: (plan: 'pro' | 'business') => void;
+  onCheckoutPlan: (plan: 'pro' | 'business' | 'enterprise') => void;
   billingAvailable: boolean;
   onOpenAiAssistant: () => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
@@ -484,14 +484,14 @@ export default function LandingPage({
           <div className="bx-pricing-grid">
             <div className="bx-plan-card">
               <div>
-                <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>GRATIS</h3>
-                <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Empieza con diagnósticos públicos</p>
+                <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>PRUEBA GRATIS</h3>
+                <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Prueba la plataforma sin compromiso</p>
                 <div className="bx-plan-price">
                   <strong>0€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>3 análisis al mes</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Historial de informes</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>2 análisis al mes</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Informe público básico</span></li>
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Exportación JSON</span></li>
                 </ul>
               </div>
@@ -505,12 +505,12 @@ export default function LandingPage({
                 <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>PRO</h3>
                 <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Para consultores y analistas</p>
                 <div className="bx-plan-price">
-                  <strong>19€</strong><span>/mes</span>
+                  <strong>19,99€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>30 análisis mensuales</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Módulos de revisión de señales públicas</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Google con conexión autorizada activa</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>12 módulos con alcance ampliado</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Historial y exportación</span></li>
                 </ul>
               </div>
               <button type="button" className="bx-btn-primary" style={{ width: '100%' }} onClick={() => onCheckoutPlan('pro')} disabled={!billingAvailable}>
@@ -524,11 +524,11 @@ export default function LandingPage({
                 <h3 style={{ margin: 0, fontSize: 18, color: '#000a1f' }}>BUSINESS</h3>
                 <p style={{ margin: '6px 0 0', fontSize: 13, color: '#44474d' }}>Para equipos directivos y agencias</p>
                 <div className="bx-plan-price">
-                  <strong>49€</strong><span>/mes</span>
+                  <strong>49,99€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>150 análisis mensuales</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Módulos de revisión + escenarios hipotéticos</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>300 análisis mensuales</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Todos los módulos de revisión</span></li>
                   <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Google, Places y Gemini sujetos a configuración</span></li>
                 </ul>
               </div>
@@ -540,23 +540,19 @@ export default function LandingPage({
             <div className="bx-plan-card enterprise">
               <div>
                 <h3 style={{ margin: 0, fontSize: 18, color: '#ffffff' }}>ENTERPRISE</h3>
-                <p style={{ margin: '6px 0 0', fontSize: 13, color: 'rgba(215,226,255,0.8)' }}>Corporaciones y fondos</p>
+                <p style={{ margin: '6px 0 0', fontSize: 13, color: 'rgba(215,226,255,0.8)' }}>Corporaciones, fondos y equipos</p>
                 <div className="bx-plan-price">
-                  <strong style={{ fontSize: 28, color: '#fed65b' }}>A medida</strong>
+                  <strong style={{ fontSize: 28, color: '#fed65b' }}>99,99€</strong><span style={{ color: 'rgba(215,226,255,0.8)' }}>/mes</span>
                 </div>
                 <ul className="bx-plan-list" style={{ color: '#d7e2ff' }}>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>API dedicada e integración ERP/CRM</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>Modelos IA privados y SSO</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>Informes White-Label</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>Análisis sin límite práctico</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>Todos los módulos e integraciones</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#fed65b' }}>check_circle</span><span>Asistencia personalizada</span></li>
                 </ul>
               </div>
-              <a
-                href="#contacto"
-                className="bx-btn-ghost"
-                style={{ background: '#ffffff', color: '#000a1f', textAlign: 'center', textDecoration: 'none', display: 'block' }}
-              >
-                Contactar Ventas
-              </a>
+              <button type="button" className="bx-btn-gold" onClick={() => onCheckoutPlan('enterprise')} disabled={!billingAvailable}>
+                {billingAvailable ? 'Activar ENTERPRISE' : 'Pagos no habilitados'}
+              </button>
             </div>
           </div>
         </div>
