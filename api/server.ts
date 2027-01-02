@@ -836,6 +836,10 @@ app.post('/api/ai/chat', async (req, res) => {
       executive: z.any().optional(),
       limitations: z.array(z.string()).optional(),
     }).nullable().optional(),
+    history: z.array(z.object({
+      role: z.enum(['user', 'assistant']),
+      text: z.string().trim().min(1).max(4000),
+    })).max(10).optional(),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Mensaje no válido.' });
   if (parsed.data.report?.url) {
@@ -848,6 +852,7 @@ app.post('/api/ai/chat', async (req, res) => {
     message: parsed.data.message,
     lang: parsed.data.lang,
     report: parsed.data.report,
+    history: parsed.data.history,
   });
   res.json(result);
 });
@@ -1170,7 +1175,7 @@ app.get('/api/integrations/google/ga/accounts', requireUser, requirePaidPlan, as
 app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, async (req, res) => {
   const parsed = z.object({ propertyId: z.string().regex(/^properties\/\d+$/), startDate: z.string().max(30), endDate: z.string().max(30), dimensions: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).max(4).default(['date']), metrics: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).min(1).max(5).default(['activeUsers']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad y periodo de Analytics no válidos.' });
-  const datePattern = /^(\\d{4}-\\d{2}-\\d{2}|today|yesterday|\\d+daysAgo)$/;
+  const datePattern = /^(\d{4}-\d{2}-\d{2}|today|yesterday|\d+daysAgo)$/;
   if (!datePattern.test(parsed.data.startDate) || !datePattern.test(parsed.data.endDate)) return res.status(400).json({ error: 'Las fechas de Analytics no tienen un formato admitido.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsdata({ version: 'v1beta', auth: oauth }).properties.runReport({ property: parsed.data.propertyId, requestBody: { dateRanges: [{ startDate: parsed.data.startDate, endDate: parsed.data.endDate }], dimensions: parsed.data.dimensions.map((name) => ({ name })), metrics: parsed.data.metrics.map((name) => ({ name })), limit: '1000' } }); res.json({ report: result.data, retrievedAt: new Date().toISOString(), source: 'Google Analytics 4' }); }
   catch { res.status(502).json({ error: 'No se pudo consultar Google Analytics.' }); }

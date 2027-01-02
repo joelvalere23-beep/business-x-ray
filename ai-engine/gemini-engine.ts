@@ -278,6 +278,7 @@ export async function runModuleDiagnosisWithGemini(input: ModuleDiagnosisInput) 
 export async function chatWithGeminiAssistant(params: {
   message: string;
   lang?: 'es' | 'de' | 'en';
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   report?: {
     company?: string;
     url?: string;
@@ -314,6 +315,7 @@ export async function chatWithGeminiAssistant(params: {
     `Eres BUSINESS X-RAY AI, asesor ejecutivo de diagnóstico empresarial.`,
     `Responde en ${lang === 'de' ? 'alemán' : lang === 'en' ? 'inglés' : 'español'} de forma clara, directa y accionable.`,
     `Basa tus respuestas únicamente en el contexto del informe adjunto si existe. Nunca inventes cifras financieras o métricas no observadas.`,
+    `No presentes simulaciones como datos observados. Si falta información, indícalo explícitamente y pregunta por los datos necesarios.`,
   ].join(' ');
 
   const userContent = params.report
@@ -327,6 +329,11 @@ export async function chatWithGeminiAssistant(params: {
       })}\n\nPregunta del usuario: ${params.message}`
     : `Pregunta del usuario: ${params.message}`;
 
+  const historyContents = (params.history || []).slice(-10).map((item) => ({
+    role: item.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: item.text.slice(0, 4000) }],
+  }));
+
   try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -335,8 +342,8 @@ export async function chatWithGeminiAssistant(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userContent }] }],
-          generationConfig: { temperature: 0.35 },
+          contents: [...historyContents, { role: 'user', parts: [{ text: userContent }] }],
+          generationConfig: { temperature: 0.35, maxOutputTokens: 1400 },
         }),
         signal: AbortSignal.timeout(15_000),
       }

@@ -54,7 +54,12 @@ export default function AiAssistantModal({ open, onClose, lang, report }: Props)
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: trimmed, lang, report }),
+        body: JSON.stringify({
+          message: trimmed,
+          lang,
+          report,
+          history: messages.map((message) => ({ role: message.role, text: message.text })),
+        }),
       });
       const data = await response.json();
       const reply = data?.reply || 'No se pudo obtener respuesta en este momento.';
