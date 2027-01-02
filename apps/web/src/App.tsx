@@ -110,7 +110,7 @@ function App() {
       setIsAdmin(Boolean(d?.isAdmin));
       if (d?.plan) setAccountPlan(d.plan);
       if (d?.usage) setAccountUsage(d.usage);
-      setGoogleBillingAllowed(['active', 'trialing'].includes(d?.subscription?.status));
+      setGoogleBillingAllowed(Boolean(d?.isAdmin) || ['active', 'trialing'].includes(d?.subscription?.status));
       if (d?.user) {
         setView((prev) => prev === 'landing' ? 'overview' : prev);
         fetch('/api/reports').then(r => r.ok ? r.json() : null).then(saved => setSavedReports(saved?.reports || [])).catch(() => setSavedReports([]));
@@ -253,6 +253,7 @@ function App() {
       setIsAdmin(Boolean(session.isAdmin));
       setAccountPlan(session.plan || 'free');
       setAccountUsage(session.usage || { used: 0, limit: 3 });
+      setGoogleBillingAllowed(Boolean(session.isAdmin) || ['active', 'trialing'].includes(session.subscription?.status));
     }
     setSavedReports(reportResult.status === 'fulfilled' ? reportResult.value?.reports || [] : []);
   };

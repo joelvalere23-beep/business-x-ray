@@ -19,6 +19,15 @@ Datos o secretos incluidos: ninguno
 ## 2 de enero de 2027
 
 ```text
+Entorno: local y producción
+Cambio: se añadieron formulario de contacto real, enlaces de correo y WhatsApp, opiniones moderadas almacenadas en PostgreSQL y acceso Google Analytics/Search Console sin bloqueo de pago para el administrador joelvalere23@gmail.com.
+Prueba ejecutada: npm test, typecheck backend, npm run build y prueba directa de Gemini.
+Resultado: 4 pruebas aprobadas; compilación correcta; Gemini respondió aiPowered=true; variables de administrador y consultas configuradas en Vercel production.
+Pendiente: confirmar el correo adicional de Hostinger y aprobar manualmente las opiniones antes de mostrar nuevas reseñas.
+Datos o secretos incluidos: ninguno
+```
+
+```text
 Entorno: local
 Cambio: se separaron 4 planes comerciales: Prueba gratuita con 2 análisis, Pro 19,99 EUR, Business 49,99 EUR y Enterprise 99,99 EUR con asistencia personalizada.
 Prueba ejecutada: npm test y npm run build.

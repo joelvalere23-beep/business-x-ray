@@ -572,6 +572,135 @@
   border-top: 1px solid rgba(197, 198, 206, 0.25);
 }
 
+.bx-contact-section {
+  background: #ffffff;
+}
+
+.bx-contact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.bx-contact-card,
+.bx-review-card {
+  border: 1px solid rgba(197, 198, 206, 0.55);
+  border-radius: 14px;
+  padding: 28px;
+  background: var(--bx-surface-lowest);
+  box-shadow: 0 10px 30px -12px rgba(15, 33, 62, 0.16);
+}
+
+.bx-contact-card h3,
+.bx-review-card h3 {
+  margin: 0 0 10px;
+  color: var(--bx-primary);
+  font-size: 20px;
+}
+
+.bx-contact-card > p,
+.bx-review-empty {
+  color: var(--bx-on-surface-variant);
+  line-height: 1.6;
+}
+
+.bx-contact-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--bx-primary-container);
+  font-weight: 700;
+  text-decoration: none;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.bx-contact-form,
+.bx-review-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.bx-contact-form input,
+.bx-contact-form textarea,
+.bx-review-form input,
+.bx-review-form textarea,
+.bx-review-form select {
+  width: 100%;
+  border: 1px solid rgba(197, 198, 206, 0.7);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--bx-on-surface);
+  padding: 12px 14px;
+  font-family: inherit;
+  outline: none;
+}
+
+.bx-contact-form textarea,
+.bx-review-form textarea {
+  resize: vertical;
+}
+
+.bx-review-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--bx-on-surface-variant);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bx-form-status {
+  color: var(--bx-primary-container);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 4px 0 0;
+}
+
+.bx-review-list {
+  display: grid;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+
+.bx-review-item {
+  border: 1px solid rgba(197, 198, 206, 0.55);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.bx-review-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bx-review-heading span {
+  color: #735c00;
+  letter-spacing: 1px;
+}
+
+.bx-review-item p {
+  margin: 8px 0 0;
+  color: var(--bx-on-surface-variant);
+  line-height: 1.55;
+}
+
+@media (max-width: 800px) {
+  .bx-contact-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bx-contact-card,
+  .bx-review-card {
+    padding: 20px;
+  }
+}
+
 .bx-footer {
   background: var(--bx-primary);
   color: #ffffff;

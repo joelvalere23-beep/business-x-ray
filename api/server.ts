@@ -23,6 +23,8 @@ const JWT_SECRET = process.env.JWT_SECRET;
 const APP_URL = (process.env.APP_URL || `http://localhost:${process.env.VERCEL ? (process.env.PORT || 3000) : (process.env.PORT || 5173)}`).replace(/\/$/, '');
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true }, max: 10, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 }) : null;
 const schemaReady = pool?.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name TEXT').catch((error) => { console.error('Database profile migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
+void pool?.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_plan_check`).catch(() => undefined);
+void pool?.query(`ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK(plan IN ('free','pro','business','enterprise'))`).catch(() => undefined);
 void pool?.query(`CREATE TABLE IF NOT EXISTS authorized_business_data (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, source TEXT NOT NULL, retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(user_id, kind))`).catch((error) => { console.error('Authorized data migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 const attempts = new Map<string, number[]>();
 const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before-deploy-8d7f0a2';
@@ -153,8 +155,14 @@ function requireSameOrigin(req: express.Request, res: express.Response, next: ex
 async function requirePaidPlan(_req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
     const userId = (res.locals.user as { sub: string }).sub;
-    const { rows } = await pool!.query("SELECT plan,status FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [userId]);
-    if (!rows.length) return res.status(403).json({ error: 'Esta integración está incluida en los planes Pro y Business.' });
+    const { rows: users } = await pool!.query('SELECT email FROM users WHERE id=$1', [userId]);
+    const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+    if (adminEmails.includes(String(users[0]?.email || '').toLowerCase())) {
+      res.locals.plan = 'enterprise';
+      return next();
+    }
+    const { rows } = await pool!.query("SELECT plan,status FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business','enterprise') AND status IN ('active','trialing')", [userId]);
+    if (!rows.length) return res.status(403).json({ error: 'Esta integración está incluida en los planes Pro, Business y Enterprise.' });
     res.locals.plan = rows[0].plan; next();
   } catch { res.status(500).json({ error: 'No se pudo comprobar el plan.' }); }
 }
@@ -923,6 +931,45 @@ app.post('/api/leads/consultation', async (req, res) => {
     res.status(500).json({ error: 'No se pudo registrar la solicitud.' });
   }
 });
+app.get('/api/reviews', async (_req, res) => {
+  if (!pool) return res.json({ reviews: [] });
+  try {
+    await pool.query(`CREATE TABLE IF NOT EXISTS service_reviews (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL,
+      rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+      comment TEXT NOT NULL,
+      approved BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    const { rows } = await pool.query(
+      'SELECT name,rating,comment,created_at FROM service_reviews WHERE approved=TRUE ORDER BY created_at DESC LIMIT 20',
+    );
+    res.json({ reviews: rows });
+  } catch {
+    res.status(500).json({ error: 'No se pudieron cargar las opiniones.' });
+  }
+});
+app.post('/api/reviews', async (req, res) => {
+  if (!(await distributedLimit(req, res, 'service_review', 5, 300))) return;
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(80),
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().trim().min(10).max(1000),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Introduce tu nombre y una opinión de al menos 10 caracteres.' });
+  if (!pool) return res.status(503).json({ error: 'El servicio de opiniones no está disponible.' });
+  try {
+    await pool.query(
+      `INSERT INTO service_reviews(name,rating,comment,approved)
+       VALUES($1,$2,$3,FALSE)`,
+      [parsed.data.name, parsed.data.rating, parsed.data.comment],
+    );
+    res.status(201).json({ ok: true, message: 'Opinión recibida. Se publicará después de revisión.' });
+  } catch {
+    res.status(500).json({ error: 'No se pudo registrar la opinión.' });
+  }
+});
 app.post('/api/analyze', async (req, res) => {
   if (!(await distributedLimit(req, res, 'analyze', 8, 60))) return;
   const token = req.cookies?.session;
@@ -1110,8 +1157,11 @@ app.post('/api/providers/places/search', async (req, res) => {
       const session = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string };
       const active = await pool?.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [session.sid, session.sub]);
       if (active?.rows.length) {
-        const paid = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [session.sub]);
-        if (!paid.rows.length) return res.status(403).json({ error: 'Google Places forma parte de los planes Pro y Business.' });
+        const userRow = (await pool!.query('SELECT email FROM users WHERE id=$1', [session.sub])).rows[0];
+        const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+        const isAdmin = adminEmails.includes(String(userRow?.email || '').toLowerCase());
+        const paid = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business','enterprise') AND status IN ('active','trialing')", [session.sub]);
+        if (!isAdmin && !paid.rows.length) return res.status(403).json({ error: 'Google Places forma parte de los planes Pro, Business y Enterprise.' });
       }
     } catch (error) {
       if ((error as Error).name !== 'JsonWebTokenError' && (error as Error).name !== 'TokenExpiredError') return res.status(503).json({ error: 'No se pudo comprobar el plan para esta búsqueda.' });
@@ -1137,8 +1187,11 @@ app.get('/api/integrations/google/callback', requireUser, async (req, res) => {
     if (!code || !state || state !== req.cookies?.google_oauth_state) return res.status(400).send('No se pudo verificar la autorización de Google.');
     res.clearCookie('google_oauth_state', { path: '/api/integrations/google' });
     const userId = (res.locals.user as { sub: string }).sub;
-    const { rows: planRows } = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [userId]);
-    if (!planRows.length) return res.status(403).send('Se requiere una suscripción Pro o Business activa.');
+    const userRow = (await pool!.query('SELECT email FROM users WHERE id=$1', [userId])).rows[0];
+    const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+    const isAdmin = adminEmails.includes(String(userRow?.email || '').toLowerCase());
+    const { rows: planRows } = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business','enterprise') AND status IN ('active','trialing')", [userId]);
+    if (!isAdmin && !planRows.length) return res.status(403).send('Se requiere una suscripción Pro, Business o Enterprise activa.');
     const oauth = createGoogleOAuthClient(); const { tokens } = await oauth.getToken(code);
     const old = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
     const refresh = tokens.refresh_token || (old ? decryptRefreshToken(old.refresh_token_ciphertext) : null);

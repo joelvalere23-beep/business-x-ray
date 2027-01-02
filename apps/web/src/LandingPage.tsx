@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './landing.css';
 
 export type Lang = 'es' | 'de' | 'en';
@@ -288,7 +288,78 @@ export default function LandingPage({
   const [country, setCountry] = useState('');
   const [sector, setSector] = useState('');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [reviews, setReviews] = useState<Array<{ name: string; rating: number; comment: string; created_at: string }>>([]);
+  const [reviewName, setReviewName] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewStatus, setReviewStatus] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactStatus, setContactStatus] = useState('');
+  const [contactSending, setContactSending] = useState(false);
   const t = COPY[lang];
+
+  useEffect(() => {
+    fetch('/api/reviews')
+      .then((response) => response.ok ? response.json() : { reviews: [] })
+      .then((data) => setReviews(Array.isArray(data.reviews) ? data.reviews : []))
+      .catch(() => setReviews([]));
+  }, []);
+
+  const submitReview = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setReviewStatus('');
+    try {
+      const response = await fetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: reviewName, rating: reviewRating, comment: reviewComment }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo enviar la opinión.');
+      setReviewStatus(data.message);
+      setReviewName('');
+      setReviewComment('');
+      setReviewRating(5);
+    } catch (error) {
+      setReviewStatus(error instanceof Error ? error.message : 'No se pudo enviar la opinión.');
+    }
+  };
+
+  const submitContact = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setContactSending(true);
+    setContactStatus('');
+    try {
+      const response = await fetch('/api/leads/consultation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: contactName,
+          email: contactEmail,
+          phone: contactPhone,
+          company: '',
+          website: '',
+          score: 0,
+          selectedImprovements: ['Consulta general'],
+          notes: contactMessage,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo enviar el contacto.');
+      setContactStatus('Solicitud enviada correctamente.');
+      setContactName('');
+      setContactEmail('');
+      setContactPhone('');
+      setContactMessage('');
+    } catch (error) {
+      setContactStatus(error instanceof Error ? error.message : 'No se pudo enviar el contacto.');
+    } finally {
+      setContactSending(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -558,6 +629,74 @@ export default function LandingPage({
         </div>
       </section>
 
+      <section className="bx-section bx-contact-section" id="comentarios">
+        <div className="bx-container">
+          <div className="bx-section-center">
+            <span className="bx-eyebrow-pill">COMENTARIOS Y CONTACTO</span>
+            <h2>Háblanos o comparte tu experiencia</h2>
+            <p>El equipo revisará tu solicitud antes de responder.</p>
+          </div>
+
+          <div className="bx-contact-grid">
+            <div className="bx-contact-card">
+              <h3>Contacto directo</h3>
+              <p>WhatsApp y correo disponibles para consultas sobre planes, informes y asistencia personalizada.</p>
+              <a className="bx-contact-link" href="mailto:joelvalere23@gmail.com">
+                <span className="material-symbols-outlined">mail</span>
+                joelvalere23@gmail.com
+              </a>
+              <a className="bx-contact-link" href="https://wa.me/4915510142780" target="_blank" rel="noreferrer noopener">
+                <span className="material-symbols-outlined">chat</span>
+                +49 155 10142780
+              </a>
+
+              <form className="bx-contact-form" onSubmit={submitContact}>
+                <input required value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Nombre" minLength={2} maxLength={120} />
+                <input required type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} placeholder="Correo electrónico" maxLength={254} />
+                <input value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} placeholder="WhatsApp o teléfono (opcional)" maxLength={40} />
+                <textarea required value={contactMessage} onChange={(event) => setContactMessage(event.target.value)} rows={4} placeholder="¿Cómo podemos ayudarte?" minLength={10} maxLength={2000} />
+                <button type="submit" className="bx-btn-primary" disabled={contactSending}>{contactSending ? 'Enviando…' : 'Enviar consulta'}</button>
+                {contactStatus && <p className="bx-form-status" role="status">{contactStatus}</p>}
+              </form>
+            </div>
+
+            <div className="bx-review-card">
+              <h3>Opiniones del servicio</h3>
+              {reviews.length === 0 ? (
+                <p className="bx-review-empty">Todavía no hay opiniones publicadas. Sé el primero en compartir tu experiencia después de revisar el servicio.</p>
+              ) : (
+                <div className="bx-review-list">
+                  {reviews.map((review) => (
+                    <article className="bx-review-item" key={`${review.name}-${review.created_at}`}>
+                      <div className="bx-review-heading">
+                        <strong>{review.name}</strong>
+                        <span aria-label={`${review.rating} de 5 estrellas`}>{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</span>
+                      </div>
+                      <p>{review.comment}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <form className="bx-review-form" onSubmit={submitReview}>
+                <input required value={reviewName} onChange={(event) => setReviewName(event.target.value)} placeholder="Tu nombre" minLength={2} maxLength={80} />
+                <label>
+                  <span>Valoración</span>
+                  <select value={reviewRating} onChange={(event) => setReviewRating(Number(event.target.value))}>
+                    {[5, 4, 3, 2, 1].map((rating) => (
+                      <option key={rating} value={rating}>{rating} estrellas</option>
+                    ))}
+                  </select>
+                </label>
+                <textarea required value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} rows={3} placeholder="Cuéntanos tu experiencia..." minLength={10} maxLength={1000} />
+                <button type="submit" className="bx-btn-gold">Publicar opinión</button>
+                {reviewStatus && <p className="bx-form-status" role="status">{reviewStatus}</p>}
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="bx-section">
         <div className="bx-container">
           <div className="bx-section-center">
@@ -627,11 +766,11 @@ export default function LandingPage({
               <ul>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>mail</span>
-                  <span>Contacto disponible mediante el formulario de consulta.</span>
+                  <a href="mailto:joelvalere23@gmail.com" style={{ color: 'inherit' }}>joelvalere23@gmail.com</a>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>location_on</span>
-                  <span>Madrid · Frankfurt · Londres</span>
+                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>chat</span>
+                  <a href="https://wa.me/4915510142780" target="_blank" rel="noreferrer noopener" style={{ color: 'inherit' }}>+49 155 10142780</a>
                 </li>
               </ul>
             </div>
