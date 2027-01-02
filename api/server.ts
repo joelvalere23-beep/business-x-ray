@@ -25,6 +25,14 @@ const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env
 const schemaReady = pool?.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name TEXT').catch((error) => { console.error('Database profile migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 void pool?.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_plan_check`).catch(() => undefined);
 void pool?.query(`ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_plan_check CHECK(plan IN ('free','pro','business','enterprise'))`).catch(() => undefined);
+void pool?.query(`CREATE TABLE IF NOT EXISTS ai_chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  report_id UUID,
+  role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch((error) => { console.error('AI chat memory migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 void pool?.query(`CREATE TABLE IF NOT EXISTS authorized_business_data (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, source TEXT NOT NULL, retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(user_id, kind))`).catch((error) => { console.error('Authorized data migration unavailable', error instanceof Error ? error.message : 'unknown error'); });
 const attempts = new Map<string, number[]>();
 const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before-deploy-8d7f0a2';
@@ -850,12 +858,27 @@ app.post('/api/analyze/module', async (req, res) => {
   } catch (error) { res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo ejecutar el módulo.' }); }
 });
 
+app.get('/api/ai/conversation', requireUser, async (req, res) => {
+  const reportId = typeof req.query.reportId === 'string' ? req.query.reportId : '';
+  if (reportId && !z.string().uuid().safeParse(reportId).success) return res.status(400).json({ error: 'Informe no válido.' });
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    const { rows } = reportId
+      ? await pool!.query('SELECT role,message,created_at FROM ai_chat_messages WHERE user_id=$1 AND report_id=$2::uuid ORDER BY created_at ASC LIMIT 100', [userId, reportId])
+      : await pool!.query('SELECT role,message,created_at FROM ai_chat_messages WHERE user_id=$1 AND report_id IS NULL ORDER BY created_at ASC LIMIT 100', [userId]);
+    res.json({ messages: rows.map((row) => ({ role: row.role, text: row.message })) });
+  } catch {
+    res.status(500).json({ error: 'No se pudo cargar el historial del asistente.' });
+  }
+});
+
 app.post('/api/ai/chat', async (req, res) => {
   if (!(await distributedLimit(req, res, 'ai_chat', 25, 60))) return;
   const parsed = z.object({
     message: z.string().trim().min(1).max(2000),
     lang: z.enum(['es', 'de', 'en']).optional().default('es'),
     report: z.object({
+      id: z.string().optional(),
       company: z.string().optional(),
       url: z.string().optional(),
       score: z.number().optional(),
@@ -881,6 +904,22 @@ app.post('/api/ai/chat', async (req, res) => {
     report: parsed.data.report,
     history: parsed.data.history,
   });
+  if (pool && req.cookies?.session) {
+    try {
+      const claims = jwt.verify(req.cookies.session, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string };
+      const active = await pool.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [claims.sid, claims.sub]);
+      if (active.rows.length) {
+        const reportId = parsed.data.report?.id || null;
+        await pool.query(
+          `INSERT INTO ai_chat_messages(user_id,report_id,role,message)
+           VALUES($1,$2,'user',$3),($1,$2,'assistant',$4)`,
+          [claims.sub, reportId, parsed.data.message.slice(0, 4000), result.reply.slice(0, 4000)],
+        );
+      }
+    } catch {
+      // Chat remains usable if optional persistence fails.
+    }
+  }
   res.json(result);
 });
 

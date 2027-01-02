@@ -19,6 +19,15 @@ Datos o secretos incluidos: ninguno
 ## 2 de enero de 2027
 
 ```text
+Entorno: local
+Cambio: se añadió memoria persistente del asistente por cuenta autenticada y informe, con carga de hasta 100 mensajes al reabrir el chat.
+Prueba ejecutada: npm test, typecheck backend y npm run build.
+Resultado: 4 pruebas aprobadas, backend tipado y compilación correcta.
+Pendiente: desplegar y comprobar carga/persistencia con una sesión real.
+Datos o secretos incluidos: ninguno
+```
+
+```text
 Entorno: local y producción
 Cambio: se añadieron formulario de contacto real, enlaces de correo y WhatsApp, opiniones moderadas almacenadas en PostgreSQL y acceso Google Analytics/Search Console sin bloqueo de pago para el administrador joelvalere23@gmail.com.
 Prueba ejecutada: npm test, typecheck backend, npm run build y prueba directa de Gemini.

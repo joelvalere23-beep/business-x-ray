@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS consultation_requests (
 );
 CREATE INDEX IF NOT EXISTS consultation_requests_created_idx ON consultation_requests(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS ai_chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  report_id UUID,
+  role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ai_chat_messages_user_idx ON ai_chat_messages(user_id,report_id,created_at DESC);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   stripe_subscription_id TEXT UNIQUE,

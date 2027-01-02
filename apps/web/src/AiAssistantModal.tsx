@@ -34,12 +34,20 @@ export default function AiAssistantModal({ open, onClose, lang, report }: Props)
 
   useEffect(() => {
     if (!open) return;
-    setMessages([{
+    const greeting: ChatMessage = {
       role: 'assistant',
       text: report?.company
         ? `Contexto limitado al informe público de ${report.company} (${report.score ?? 0}/100). Puedo resumir sus señales, no inferir datos privados.`
         : 'Asistente opcional. Las respuestas automáticas pueden ser inexactas y dependen de la configuración de Gemini.',
-    }]);
+    };
+    const reportId = report?.id ? `?reportId=${encodeURIComponent(report.id)}` : '';
+    fetch(`/api/ai/conversation${reportId}`, { credentials: 'include', cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        const saved = Array.isArray(data?.messages) ? data.messages as ChatMessage[] : [];
+        setMessages(saved.length ? saved.slice(-100) : [greeting]);
+      })
+      .catch(() => setMessages([greeting]));
   }, [open, report?.id, report?.company, report?.score]);
 
   if (!open) return null;
