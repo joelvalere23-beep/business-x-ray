@@ -73,6 +73,14 @@ function App() {
     const stored = window.localStorage.getItem('bx_consent');
     return stored === 'accepted' || stored === 'rejected' ? stored : null;
   });
+  const [profileName, setProfileName] = useState('');
+  const [profileCompany, setProfileCompany] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+
+  useEffect(() => {
+    setProfileName(user?.name || '');
+    setProfileCompany(user?.companyName || '');
+  }, [user]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -429,6 +437,27 @@ function App() {
     const response = await fetch('/api/billing/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
     const data = await response.json();
     if (response.ok) window.location.href = data.url; else setNotice(data.error || 'No se pudo abrir la facturación.');
+  };
+
+  const saveProfile = async () => {
+    if (!user) return;
+    setProfileSaving(true);
+    try {
+      const response = await fetch('/api/account/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ name: profileName, companyName: profileCompany }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo guardar el perfil.');
+      setUser(data.user);
+      setNotice('Perfil actualizado.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'No se pudo guardar el perfil.');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const exportAccountData = async () => {
@@ -889,9 +918,37 @@ function App() {
               {view === 'settings' && (
                 <section>
                   <div className="heading"><div><span className="eyebrow">CUENTA</span><h1>Ajustes</h1></div></div>
+                  {user && (
+                    <section className="form-card settings-profile-card">
+                      <h2>Perfil</h2>
+                      <label>Nombre
+                        <input value={profileName} onChange={(event) => setProfileName(event.target.value)} minLength={2} maxLength={100} />
+                      </label>
+                      <label>Empresa
+                        <input value={profileCompany} onChange={(event) => setProfileCompany(event.target.value)} maxLength={150} />
+                      </label>
+                      <div className="settings-actions">
+                        <button className="primary-button" onClick={saveProfile} disabled={profileSaving || profileName.trim().length < 2}>
+                          {profileSaving ? 'Guardando…' : 'Guardar perfil'}
+                        </button>
+                        <button className="quiet-button" onClick={logout}>Cerrar sesión</button>
+                      </div>
+                    </section>
+                  )}
                   <div className="settings-card">
                     <div><ShieldCheck size={20} /><div><h3>Privacidad y seguridad</h3><p>Las sesiones usan cookies HTTP-only. Los tokens de Google permanecen cifrados con AES-256-GCM y solo se solicitan permisos de lectura.</p></div></div>
                     <div><BarChart3 size={20} /><div><h3>Estado del sistema</h3><p>{googleConnected ? 'Google conectado.' : 'Google pendiente de configuración o autorización.'}</p></div></div>
+                  </div>
+                  <div className="settings-card settings-options">
+                    <div><Globe2 size={20} /><div><h3>Idioma</h3><p>Usar la interfaz en español, alemán o inglés.</p></div><div className="settings-inline-actions">
+                      {(['es', 'de', 'en'] as Lang[]).map((code) => (
+                        <button key={code} className={lang === code ? 'primary-button' : 'quiet-button'} onClick={() => setLang(code)}>{code.toUpperCase()}</button>
+                      ))}
+                    </div></div>
+                    <div><ShieldCheck size={20} /><div><h3>Consentimiento</h3><p>{consentChoice === 'accepted' ? 'Elección guardada: consentimiento aceptado.' : consentChoice === 'rejected' ? 'Elección guardada: solo almacenamiento esencial.' : 'Aún no has elegido una opción.'}</p></div><button className="quiet-button" onClick={() => { window.localStorage.removeItem('bx_consent'); setConsentChoice(null); setNotice('Preferencia de consentimiento reiniciada.'); }}>Cambiar elección</button></div>
+                    {googleConnected && (
+                      <div><Globe2 size={20} /><div><h3>Integración Google</h3><p>Desconecta Search Console y Analytics y revoca el token almacenado.</p></div><button className="danger-button" onClick={disconnectGoogle}>Desconectar Google</button></div>
+                    )}
                   </div>
                   {user && <section className="report-card account-data-actions">
                     <div><h2>Datos de la cuenta</h2><p>Descarga una copia de tus datos o elimina la cuenta y la información asociada.</p></div>

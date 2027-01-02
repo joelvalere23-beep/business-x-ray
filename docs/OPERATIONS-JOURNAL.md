@@ -20,6 +20,15 @@ Datos o secretos incluidos: ninguno
 
 ```text
 Entorno: local
+Cambio: Ajustes completados con edición persistente de nombre y empresa, selección de idioma, reinicio de consentimiento, estado y desconexión de Google y cierre de sesión.
+Prueba ejecutada: npm test y npm run build.
+Resultado: 4 pruebas aprobadas y compilación de cliente/API correcta.
+Pendiente: despliegue y prueba de cuenta real para editar perfil.
+Datos o secretos incluidos: ninguno
+```
+
+```text
+Entorno: local
 Cambio: se añadieron controles explícitos de disponibilidad de pagos, aviso de consentimiento esencial, script de copia PostgreSQL y documentación de restauración pendiente.
 Prueba ejecutada: npm test, npm run build y docker compose config.
 Resultado: 4 pruebas aprobadas; compilación aprobada; Docker Compose válido con PostgreSQL 16 enlazado únicamente a 127.0.0.1.

@@ -520,6 +520,25 @@ app.delete('/api/account', requireUser, async (_req, res) => {
     await pool!.query('DELETE FROM users WHERE id=$1', [userId]); res.clearCookie('session', { path: '/' }); res.status(204).end();
   } catch { res.status(500).json({ error: 'No se pudo eliminar la cuenta. Contacta al soporte.' }); }
 });
+app.patch('/api/account/profile', requireUser, async (req, res) => {
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(100),
+    companyName: z.string().trim().max(150).default(''),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Nombre o empresa no válidos.' });
+  try {
+    const userId = (res.locals.user as { sub: string }).sub;
+    await schemaReady;
+    const result = await pool!.query(
+      `UPDATE users SET name=$2,company_name=NULLIF($3,''),updated_at=NOW() WHERE id=$1 AND email_verified=TRUE RETURNING id,email,name,company_name`,
+      [userId, parsed.data.name, parsed.data.companyName],
+    );
+    if (!result.rows.length) return res.status(404).json({ error: 'No se pudo actualizar la cuenta.' });
+    res.json({ user: publicUser(result.rows[0]) });
+  } catch {
+    res.status(500).json({ error: 'No se pudo guardar el perfil.' });
+  }
+});
 app.get('/api/account/export', requireUser, async (_req, res) => {
   const userId = (res.locals.user as { sub: string }).sub;
   try {
