@@ -1297,6 +1297,28 @@ app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, asy
   catch { res.status(502).json({ error: 'No se pudo consultar Google Analytics.' }); }
 });
 
+function legalPage(title: string, paragraphs: string[]) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — Business X-Ray</title><style>body{margin:0;font-family:Arial,sans-serif;background:#f7f9fc;color:#191c1e}main{max-width:760px;margin:48px auto;padding:32px;background:#fff;border:1px solid #c5c6ce;border-radius:12px}h1{color:#0f213e}p{line-height:1.7;color:#44474d}a{color:#2459e8}</style></head><body><main><h1>${title}</h1>${paragraphs.map((paragraph) => `<p>${paragraph}</p>`).join('')}<p><a href="/">Volver a Business X-Ray</a></p></main></body></html>`;
+}
+
+app.get('/privacidad', (_req, res) => {
+  res.type('html').send(legalPage('Política de privacidad', [
+    'Business X-Ray procesa URL públicas, datos de cuenta y datos autorizados únicamente para proporcionar análisis, informes, historial y integraciones solicitadas.',
+    'Las sesiones usan cookies HTTP-only. Los tokens de Google se almacenan cifrados y pueden revocarse desde Ajustes o eliminando la cuenta.',
+    'Los datos financieros y las integraciones privadas requieren autorización del usuario. Las solicitudes de contacto se conservan para responder y gestionar soporte.',
+    'Para ejercer exportación, eliminación o privacidad, contacta con joelvalere23@gmail.com.',
+  ]));
+});
+
+app.get('/terminos', (_req, res) => {
+  res.type('html').send(legalPage('Términos del servicio', [
+    'Business X-Ray ofrece análisis de señales públicas y herramientas de información empresarial. Los resultados no constituyen auditoría financiera, jurídica, contable ni garantía de resultados.',
+    'El usuario debe usar solamente datos y cuentas sobre los que tenga autorización. Las fuentes externas pueden cambiar o limitar la disponibilidad.',
+    'Los planes y precios pueden estar sujetos a servicios externos y a la configuración vigente de Stripe.',
+    'Para soporte o consultas legales contacta con joelvalere23@gmail.com.',
+  ]));
+});
+
 app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) return next(error);
   console.error('Unhandled API error', error instanceof Error ? error.name : 'unknown');

@@ -19,6 +19,15 @@ Datos o secretos incluidos: ninguno
 ## 2 de enero de 2027
 
 ```text
+Entorno: Google Cloud y producción
+Cambio: se añadieron usuario de prueba, scopes readonly de Analytics/Search Console, Branding con soporte y dominio businessxray.es, y rutas públicas /privacidad y /terminos.
+Prueba ejecutada: npm test, typecheck backend y npm run build.
+Resultado: Google Analytics API, Analytics Data API, Analytics Admin API y Search Console API figuran habilitadas; 4 pruebas aprobadas y build correcto.
+Pendiente: despliegue final de las rutas legales y prueba real de OAuth con el usuario administrador.
+Datos o secretos incluidos: ninguno
+```
+
+```text
 Entorno: local
 Cambio: se añadió memoria persistente del asistente por cuenta autenticada y informe, con carga de hasta 100 mensajes al reabrir el chat.
 Prueba ejecutada: npm test, typecheck backend y npm run build.
