@@ -116,6 +116,19 @@ CREATE TABLE IF NOT EXISTS authorized_business_data (
   retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE(user_id, kind)
 );
+CREATE TABLE IF NOT EXISTS consultation_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT,
+  company TEXT,
+  website TEXT,
+  score INTEGER NOT NULL DEFAULT 0 CHECK(score BETWEEN 0 AND 100),
+  selected_improvements JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS consultation_requests_created_idx ON consultation_requests(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -133,3 +146,4 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   provider TEXT NOT NULL,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS payload JSONB;

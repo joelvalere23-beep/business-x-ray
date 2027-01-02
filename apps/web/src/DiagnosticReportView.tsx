@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, FolderOpen, Printer, Send, Sparkles } from 'lucide-react';
 
 export type ReportFinding = {
@@ -6,7 +6,7 @@ export type ReportFinding = {
   category?: string;
   title: string;
   classification?: string;
-  status: 'found' | 'missing';
+  status: 'found' | 'missing' | 'limited';
   detail: string;
   evidence: string;
   recommendation?: string;
@@ -36,6 +36,7 @@ export type ReportData = {
     reviews?: Array<{ author?: string; rating?: number; text?: string }>;
   }> | null;
   createdAt: string;
+  pages?: string[];
   coverage: string;
   limitations: string[];
   aiPowered?: boolean;
@@ -126,21 +127,16 @@ function SignalHeatmap({ findings }: { findings: ReportFinding[] }) {
   return (
     <div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
-        {cells.map((f) => {
-          const bg = f.status === 'found' ? '#1d4ed8' : (f.category?.includes('SEO') || f.category?.includes('Conversión') ? '#dc2626' : '#f97316');
-          return (
-            <div
-              key={f.id}
-              title={`${f.title} (${f.status === 'found' ? 'OK' : 'Falta'})`}
-              style={{ height: 22, borderRadius: 4, background: bg, opacity: 0.9 }}
-            />
-          );
+        {cells.map((finding) => {
+          const color = finding.status === 'found' ? '#1d4ed8' : finding.status === 'limited' ? '#a78bfa' : '#f97316';
+          const label = finding.status === 'found' ? 'Detectada' : finding.status === 'limited' ? 'No comparable' : 'No detectada';
+          return <div key={finding.id} title={`${finding.title} (${label})`} style={{ height: 22, borderRadius: 4, background: color, opacity: 0.9 }} />;
         })}
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: 10, color: '#94a3b8' }}>
-        <span>● Azul: Verificado</span>
-        <span>● Naranja: Mejorable</span>
-        <span>● Rojo: Crítico</span>
+        <span>● Azul: detectada</span>
+        <span>● Naranja: no detectada</span>
+        <span>● Violeta: no comparable</span>
       </div>
     </div>
   );
@@ -154,13 +150,13 @@ type Props = {
 };
 
 export default function DiagnosticReportView({ report, onSave, onDownloadJson, onOpenAi }: Props) {
-  const missing = report.findings.filter((f) => f.status === 'missing');
-  const found = report.findings.filter((f) => f.status === 'found');
+  const missing = report.findings.filter((finding) => finding.status === 'missing');
+  const found = report.findings.filter((finding) => finding.status === 'found');
+  const limited = report.findings.filter((finding) => finding.status === 'limited');
   const categories = report.executive?.categories || [];
   const priorities = report.executive?.priorities || [];
-  const improvementPotential = Math.max(0, 100 - report.score);
 
-  const [selectedFixes, setSelectedFixes] = useState<string[]>(() => missing.slice(0, 4).map((m) => m.title));
+  const [selectedFixes, setSelectedFixes] = useState<string[]>(() => missing.slice(0, 4).map((finding) => finding.title));
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
@@ -169,8 +165,14 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
   const [leadStatus, setLeadStatus] = useState('');
   const [showFound, setShowFound] = useState(false);
 
+  useEffect(() => {
+    setSelectedFixes(missing.slice(0, 4).map((finding) => finding.title));
+    setLeadStatus('');
+    setShowFound(false);
+  }, [report.id]);
+
   const toggleFix = (title: string) => {
-    setSelectedFixes((prev) => (prev.includes(title) ? prev.filter((item) => item !== title) : [...prev, title]));
+    setSelectedFixes((previous) => (previous.includes(title) ? previous.filter((item) => item !== title) : previous.length >= 20 ? previous : [...previous, title]));
   };
 
   const submitConsultation = async (e: React.FormEvent) => {
@@ -195,7 +197,7 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'No se pudo enviar la solicitud.');
-      setLeadStatus('Solicitud enviada correctamente. Te contactaremos con tu plan de mejora.');
+      setLeadStatus('Solicitud recibida. El equipo revisará el mensaje y los datos de contacto configurados en este servicio.');
       setContactNotes('');
     } catch (error) {
       setLeadStatus(error instanceof Error ? error.message : 'Error al enviar la solicitud.');
@@ -229,15 +231,15 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
           <div>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#fed65b' }}>
-              BUSINESS X-RAY · RADIOLOGÍA EJECUTIVA {report.aiPowered ? `· ${report.model}` : ''}
+              BUSINESS X-RAY · SEÑALES PÚBLICAS {report.aiPowered ? `· ${report.model}` : '· HTML'}
             </span>
             <h2 style={{ margin: '4px 0 2px', fontSize: 22, color: '#ffffff' }}>{report.company}</h2>
             <small style={{ color: '#94a3b8' }}>{report.url}</small>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" onClick={onOpenAi} style={{ background: '#fed65b', color: '#241a00', border: 0, borderRadius: 8, padding: '8px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {report.aiPowered && <button type="button" onClick={onOpenAi} style={{ background: '#fed65b', color: '#241a00', border: 0, borderRadius: 8, padding: '8px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Sparkles size={14} />Consultar IA
-            </button>
+            </button>}
             <button type="button" onClick={onSave} style={{ background: '#16233b', color: '#e2e8f0', border: '1px solid #283a5e', borderRadius: 8, padding: '8px 12px', fontWeight: 600, fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <FolderOpen size={14} />Guardar
             </button>
@@ -259,26 +261,31 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
               <strong style={{ display: 'block', fontSize: 28, color: '#ffffff', marginTop: 4 }}>{report.findings.length}</strong>
             </div>
             <div style={panelStyle}>
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>Problemas detectados</span>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Señales no detectadas</span>
               <strong style={{ display: 'block', fontSize: 28, color: '#ef4444', marginTop: 4 }}>{missing.length}</strong>
             </div>
             <div style={panelStyle}>
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>Fortalezas activas</span>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Señales detectadas</span>
               <strong style={{ display: 'block', fontSize: 28, color: '#10b981', marginTop: 4 }}>{found.length}</strong>
             </div>
             <div style={panelStyle}>
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>Prioridades clave</span>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Señales no comparables</span>
+              <strong style={{ display: 'block', fontSize: 28, color: '#fed65b', marginTop: 4 }}>{limited.length}</strong>
+            </div>
+            <div style={panelStyle}>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Prioridades de revisión</span>
               <strong style={{ display: 'block', fontSize: 28, color: '#fed65b', marginTop: 4 }}>{priorities.length}</strong>
             </div>
           </div>
 
-          {/* Center Speedometer */}
+          {/* Coverage score, not a measure of business health */}
           <div style={{ ...panelStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 14, color: '#ffffff' }}>Business Health Score</strong>
+              <strong style={{ fontSize: 14, color: '#ffffff' }}>Porcentaje de señales observadas</strong>
               <span style={{ fontSize: 11, color: '#94a3b8' }}>0 - 100</span>
             </div>
             <SpeedometerGauge score={report.score} />
+            <small style={{ color: '#94a3b8' }}>No mide la salud, rentabilidad ni el desempeño comercial del negocio.</small>
           </div>
 
           {/* Top Categories */}
@@ -325,12 +332,12 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
 
             <div style={{ ...panelStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <div>
-                <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Potencial de mejora técnica</span>
-                <strong style={{ fontSize: 24, color: '#10b981' }}>▲ +{improvementPotential}%</strong>
+                <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Puntuación de señales presentes</span>
+                <strong style={{ fontSize: 24, color: '#ffffff' }}>{report.score}%</strong>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Cobertura actual</span>
-                <strong style={{ fontSize: 24, color: '#ffffff' }}>{report.score}%</strong>
+                <span style={{ fontSize: 11, color: '#94a3b8', display: 'block' }}>Cobertura analizada</span>
+                <strong style={{ fontSize: 13, color: '#ffffff' }}>{report.pages?.length || 1} página(s)</strong>
               </div>
             </div>
           </div>
@@ -342,26 +349,31 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
           <AlertTriangle size={20} color="#ef4444" />
           <h3 style={{ margin: 0, color: '#0f213e' }}>
-            Detalle de problemas detectados y cómo solucionarlos ({missing.length})
+            Señales no detectadas en las páginas consultadas ({missing.length})
           </h3>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
-          {missing.map((item) => (
-            <article key={item.id} style={{ background: '#fff7f7', border: '1px solid #fecaca', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c', textTransform: 'uppercase' }}>{item.category || 'Mejora'}</span>
-              <strong style={{ fontSize: 15, color: '#0f172a' }}>{item.title}</strong>
-              <p style={{ margin: 0, fontSize: 13, color: '#334155', lineHeight: 1.5 }}>{item.detail}</p>
-              {item.recommendation && (
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: '#0f213e' }}>
-                  <strong>Solución:</strong> {item.recommendation}
-                </p>
-              )}
-            </article>
-          ))}
+          {missing.length === 0 && <p>No hay señales no detectadas en esta muestra.</p>}
+        {missing.map((item) => (
+          <article key={item.id} style={{ background: '#fff7f7', border: '1px solid #fecaca', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c', textTransform: 'uppercase' }}>{item.category || 'Revisión'}</span>
+            <strong style={{ fontSize: 15, color: '#0f172a' }}>{item.title}</strong>
+            <p style={{ margin: 0, fontSize: 13, color: '#334155', lineHeight: 1.5 }}>{item.detail}</p>
+            <small style={{ color: '#475569' }}><strong>Evidencia:</strong> {item.evidence}</small>
+            {item.recommendation && <p style={{ margin: '4px 0 0', fontSize: 13, color: '#0f213e' }}><strong>Acción sugerida:</strong> {item.recommendation}</p>}
+          </article>
+        ))}
+        {limited.map((item) => (
+          <article key={item.id} style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 10, padding: 16 }}>
+            <strong style={{ color: '#5b21b6' }}>{item.title} · Cobertura limitada</strong>
+            <p style={{ color: '#334155', marginBottom: 0 }}>{item.detail}</p>
+            <small><strong>Muestra:</strong> {item.evidence}</small>
+          </article>
+        ))}
         </div>
 
-        <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
+        {found.length > 0 && <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
           <button type="button" className="quiet-button" onClick={() => setShowFound((v) => !v)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <CheckCircle2 size={16} color="#10b981" />
             {showFound ? `Ocultar fortalezas verificadas (${found.length})` : `Ver fortalezas verificadas (${found.length})`}
@@ -376,19 +388,19 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </section>
 
       {/* Client Contact & Implementation Request */}
       <section className="report-card" style={{ padding: 24, background: 'linear-gradient(135deg, #0f213e 0%, #162e54 100%)', color: '#ffffff' }}>
         <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: '#fed65b' }}>
-          SOLICITAR IMPLEMENTACIÓN
+          SOLICITAR CONTACTO
         </span>
         <h3 style={{ margin: '6px 0 8px', fontSize: 22, color: '#ffffff' }}>
-          ¿Quieres que corrijamos estos problemas en tu negocio?
+          ¿Quieres hablar sobre estas observaciones?
         </h3>
         <p style={{ margin: '0 0 18px', fontSize: 14, color: '#d7e2ff' }}>
-          Marca las mejoras que quieres implementar y déjanos tus datos para recibir tu propuesta.
+          Selecciona los temas que te interesan y solicita que nos pongamos en contacto contigo.
         </p>
 
         <form onSubmit={submitConsultation} style={{ display: 'grid', gap: 14 }}>
@@ -430,12 +442,12 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             <button type="submit" disabled={sendingLead} style={{ background: '#fed65b', color: '#241a00', border: 0, borderRadius: 8, padding: '12px 22px', fontWeight: 700, fontSize: 14, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Send size={16} />
-              {sendingLead ? 'Enviando...' : 'Contactar para mejorar mi web'}
+              {sendingLead ? 'Enviando…' : 'Solicitar contacto'}
             </button>
             <a
-              href={`https://wa.me/4915510142780?text=${encodeURIComponent(`Hola, quiero mejorar mi web ${report.url} (Score ${report.score}/100 en Business X-Ray)`)}`}
+              href={`https://wa.me/4915510142780?text=${encodeURIComponent(`Hola, quiero revisar las señales observadas en ${report.url} (Business X-Ray)`)}`}
               target="_blank"
-              rel="noreferrer"
+              rel="noreferrer noopener"
               style={{ background: '#10b981', color: '#ffffff', textDecoration: 'none', borderRadius: 8, padding: '12px 18px', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 8 }}
             >
               WhatsApp: +49 155 101 42780
@@ -443,8 +455,7 @@ export default function DiagnosticReportView({ report, onSave, onDownloadJson, o
             {leadStatus && <span style={{ fontSize: 13, color: '#fed65b', fontWeight: 600 }}>{leadStatus}</span>}
           </div>
           <div style={{ fontSize: 12, color: '#cbd5e1', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <span>Correo directo: <a href="mailto:alnel2310@businessxray.es" style={{ color: '#fed65b' }}>alnel2310@businessxray.es</a></span>
-            <span>· <a href="mailto:joelvalere23@gmail.com" style={{ color: '#fed65b' }}>joelvalere23@gmail.com</a></span>
+            <span>Usa el formulario para enviar tu consulta al canal de soporte configurado.</span>
           </div>
         </form>
       </section>

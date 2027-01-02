@@ -6,14 +6,14 @@ import AiAssistantModal from './AiAssistantModal';
 import DiagnosticReportView from './DiagnosticReportView';
 import './styles.css';
 
-type AuthUser = { sub: string; email: string; name: string; companyName?: string };
+type AuthUser = { sub: string; email: string; name: string; companyName?: string; isAdmin?: boolean };
 type View = 'landing' | 'overview' | 'new' | 'reports' | 'modules' | 'module-detail' | 'integrations' | 'billing' | 'admin' | 'settings';
-type Finding = { id: string; category?: string; title: string; classification?: string; status: 'found' | 'missing'; detail: string; evidence: string; recommendation?: string; url: string };
+type Finding = { id: string; category?: string; title: string; classification?: string; status: 'found' | 'missing' | 'limited'; detail: string; evidence: string; recommendation?: string; url: string };
 type ExecutiveCategory = { name: string; score: number; found: number; total: number };
 type ExecutivePriority = { rank: number; title: string; recommendation: string; category: string };
 type ExecutiveOpportunity = { category: string; score: number; message: string };
 type ExecutiveSummary = { headline: string; categories: ExecutiveCategory[]; priorities: ExecutivePriority[]; opportunities: ExecutiveOpportunity[]; evidenceLevel: string };
-type Report = { id: string; company: string; score: number; url: string; findings: Finding[]; executive?: ExecutiveSummary; createdAt: string; coverage: string; limitations: string[]; aiPowered?: boolean; model?: string };
+type Report = { id: string; company: string; score: number; url: string; findings: Finding[]; executive?: ExecutiveSummary; createdAt: string; coverage: string; limitations: string[]; pages?: string[]; aiPowered?: boolean; model?: string };
 type Plan = { name: string; price: number; currency: string; interval: string; limit: number; features: string[] };
 type PlaceReview = { author?: string; rating?: number; text?: string; time?: string };
 type Place = { id: string; name: string; address?: string; website?: string; rating?: number; ratingCount?: number; status?: string; reviews?: PlaceReview[] };
@@ -55,17 +55,19 @@ function App() {
   const [selectedGaProperty, setSelectedGaProperty] = useState('');
   const [gscData, setGscData] = useState<any>(null);
   const [gaData, setGaData] = useState<any>(null);
-  const [finRevenue, setFinRevenue] = useState('0');
-  const [finCosts, setFinCosts] = useState('0');
-  const [finCash, setFinCash] = useState('0');
-  const [finBurn, setFinBurn] = useState('0');
-  const [financialJson, setFinancialJson] = useState('{\n  "revenue": 0,\n  "costs": 0,\n  "cash": 0,\n  "monthlyBurn": 0\n}');
+  const [googleBillingAllowed, setGoogleBillingAllowed] = useState(false);
+  const [finRevenue, setFinRevenue] = useState('');
+  const [finCosts, setFinCosts] = useState('');
+  const [finCash, setFinCash] = useState('');
+  const [finBurn, setFinBurn] = useState('');
+  const [financialJson, setFinancialJson] = useState('');
   const [competitorUrl, setCompetitorUrl] = useState('');
-  const [monthlyVisitors, setMonthlyVisitors] = useState('1000');
-  const [avgTicket, setAvgTicket] = useState('120');
+  const [monthlyVisitors, setMonthlyVisitors] = useState('');
+  const [avgTicket, setAvgTicket] = useState('');
   const [adminData, setAdminData] = useState<any>(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [accountActionLoading, setAccountActionLoading] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -81,12 +83,15 @@ function App() {
       history.replaceState({}, '', window.location.pathname);
       setView(googleResult ? 'integrations' : 'overview');
     }
+    if (params.has('reset')) setAuthOpen(true);
 
     fetch('/api/billing/plans').then(r => r.json()).then(d => setPlans(d.plans || {})).catch(() => setPlans({}));
     fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' }).then(r => r.ok ? r.json() : null).then(d => {
       setUser(d?.user || null);
+      setIsAdmin(Boolean(d?.isAdmin));
       if (d?.plan) setAccountPlan(d.plan);
       if (d?.usage) setAccountUsage(d.usage);
+      setGoogleBillingAllowed(['active', 'trialing'].includes(d?.subscription?.status));
       if (d?.user) {
         setView((prev) => prev === 'landing' ? 'overview' : prev);
         fetch('/api/reports').then(r => r.ok ? r.json() : null).then(saved => setSavedReports(saved?.reports || [])).catch(() => setSavedReports([]));
@@ -96,17 +101,20 @@ function App() {
     fetch('/api/integrations/google/status').then(r => r.ok ? r.json() : null).then(d => {
       setGoogleConnected(Boolean(d?.connected));
       if (d?.connected) {
-        fetch('/api/integrations/google/gsc/sites').then(r => r.ok ? r.json() : null).then(sites => {
-          const list = sites?.sites || [];
-          setGscSites(list);
-          if (list[0]?.siteUrl) setSelectedGscSite(list[0].siteUrl);
-        }).catch(() => setGscSites([]));
-        fetch('/api/integrations/google/ga/accounts').then(r => r.ok ? r.json() : null).then(accounts => {
-          const list = accounts?.accounts || [];
-          setGaAccounts(list);
-          const firstProp = list[0]?.propertySummaries?.[0]?.property;
-          if (firstProp) setSelectedGaProperty(firstProp);
-        }).catch(() => setGaAccounts([]));
+        fetch('/api/billing/status', { credentials: 'include' }).then((response) => response.ok ? response.json() : null).then((billing) => {
+          if (!['active', 'trialing'].includes(billing?.subscription?.status)) return;
+          fetch('/api/integrations/google/gsc/sites').then(r => r.ok ? r.json() : null).then(sites => {
+            const list = sites?.sites || [];
+            setGscSites(list);
+            if (list[0]?.siteUrl) setSelectedGscSite(list[0].siteUrl);
+          }).catch(() => setGscSites([]));
+          fetch('/api/integrations/google/ga/accounts').then(r => r.ok ? r.json() : null).then(accounts => {
+            const list = accounts?.accounts || [];
+            setGaAccounts(list);
+            const firstProp = list[0]?.propertySummaries?.[0]?.property;
+            if (firstProp) setSelectedGaProperty(firstProp);
+          }).catch(() => setGaAccounts([]));
+        }).catch(() => undefined);
       }
     }).catch(() => setGoogleConnected(false));
   }, []);
@@ -143,6 +151,7 @@ function App() {
       return;
     }
     setQuery(targetUrl.value);
+    setReport(null);
     setAnalyzing(true);
     setNotice('');
     try {
@@ -151,6 +160,10 @@ function App() {
         try { financialPayload = JSON.parse(financialJson); } catch { financialPayload = undefined; }
       }
       const normalizedComp = selectedModule.number === '05' && competitorUrl.trim() ? normalizeUrlOrName(competitorUrl) : null;
+      if (selectedModule.number === '05' && competitorUrl.trim() && !normalizedComp?.isUrl) throw new Error('Introduce una URL HTTPS válida para el competidor.');
+      if (selectedModule.number === '07' && !user) { setAuthOpen(true); throw new Error('Inicia sesión para analizar datos financieros privados.'); }
+      if (selectedModule.number === '07' && (!financialPayload || !finRevenue.trim() || !finCosts.trim())) throw new Error('Completa al menos ingresos y costes antes del análisis.');
+      if (selectedModule.number === '09' && (!monthlyVisitors.trim() || !avgTicket.trim() || !Number.isFinite(Number(monthlyVisitors)) || !Number.isFinite(Number(avgTicket)) || Number(monthlyVisitors) <= 0 || Number(avgTicket) <= 0)) throw new Error('Introduce visitas y ticket medio mayores que cero; son supuestos, no datos observados.');
       const response = await fetch('/api/analyze/module', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -162,8 +175,8 @@ function App() {
           competitorUrl: normalizedComp?.isUrl ? normalizedComp.value : undefined,
           placeName: (selectedModule.number === '04' || selectedModule.number === '05') && placeName.trim() ? placeName.trim() : undefined,
           placeLocation: (selectedModule.number === '04' || selectedModule.number === '05') && placeLocation.trim() ? placeLocation.trim() : undefined,
-          monthlyVisitors: selectedModule.number === '09' ? (Number(monthlyVisitors) || undefined) : undefined,
-          avgTicket: selectedModule.number === '09' ? (Number(avgTicket) || undefined) : undefined,
+          monthlyVisitors: selectedModule.number === '09' ? Number(monthlyVisitors) : undefined,
+          avgTicket: selectedModule.number === '09' ? Number(avgTicket) : undefined,
         }),
       });
       const data = await response.json();
@@ -171,6 +184,7 @@ function App() {
       setReport(data);
       setNotice(`${selectedModule.title} completado para ${data.company}${data.aiPowered ? ' (Gemini IA)' : ''}.`);
     } catch (error) {
+      setReport(null);
       setNotice(error instanceof Error ? error.message : 'No se pudo ejecutar el módulo');
     } finally {
       setAnalyzing(false);
@@ -184,6 +198,7 @@ function App() {
       return;
     }
     setQuery(normalized.value);
+    setReport(null);
     setAnalyzing(true);
     setNotice('');
     try {
@@ -198,10 +213,29 @@ function App() {
       setView('overview');
       setNotice(`Análisis completado para ${data.company}.`);
     } catch (error) {
+      setReport(null);
       setNotice(error instanceof Error ? error.message : 'No se pudo analizar la página');
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const acceptAuthenticatedUser = async (nextUser: AuthUser | null) => {
+    if (!nextUser) { clearAccountState(); return; }
+    setUser(nextUser);
+    setView('overview');
+    const [sessionResult, reportResult] = await Promise.allSettled([
+      fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).then((response) => response.ok ? response.json() : null),
+      fetch('/api/reports', { credentials: 'include', cache: 'no-store' }).then((response) => response.ok ? response.json() : null),
+    ]);
+    if (sessionResult.status === 'fulfilled' && sessionResult.value) {
+      const session = sessionResult.value;
+      setUser(session.user || nextUser);
+      setIsAdmin(Boolean(session.isAdmin));
+      setAccountPlan(session.plan || 'free');
+      setAccountUsage(session.usage || { used: 0, limit: 3 });
+    }
+    setSavedReports(reportResult.status === 'fulfilled' ? reportResult.value?.reports || [] : []);
   };
 
   const handleLandingStart = async (input: string, country: string, _sector: string) => {
@@ -209,6 +243,7 @@ function App() {
     if (normalized.isUrl) {
       await runAnalysis(normalized.value);
     } else {
+      if (!googleBillingAllowed) { setNotice('La búsqueda de empresas requiere un plan Pro o Business activo.'); setView('billing'); return; }
       setPlaceName(normalized.value);
       setPlaceLocation(country || 'España');
       setView('integrations');
@@ -235,11 +270,34 @@ function App() {
     openModule(mod.number, mod.title, mod.description[lang]);
   };
 
-  const logout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
+  const clearAccountState = () => {
     setUser(null);
+    setIsAdmin(false);
     setGoogleConnected(false);
-    setView('landing');
+    setGoogleBillingAllowed(false);
+    setSavedReports([]);
+    setReport(null);
+    setAdminData(null);
+    setGscSites([]);
+    setSelectedGscSite('');
+    setGaAccounts([]);
+    setSelectedGaProperty('');
+    setGscData(null);
+    setGaData(null);
+    setAccountPlan('free');
+    setAccountUsage({ used: 0, limit: 3 });
+  };
+
+  const logout = async () => {
+    try {
+      const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      if (!response.ok) setNotice('La sesión local se cerró; el servidor no confirmó la revocación.');
+    } catch {
+      setNotice('No se pudo confirmar la revocación en el servidor.');
+    } finally {
+      clearAccountState();
+      setView('landing');
+    }
   };
 
   const connectGoogle = () => {
@@ -262,6 +320,8 @@ function App() {
   };
 
   const searchPlaces = async () => {
+    if (!user) { setAuthOpen(true); setNotice('Inicia sesión para buscar empresas.'); return; }
+    if (!googleBillingAllowed) { setNotice('La búsqueda de empresas requiere un plan Pro o Business activo.'); setView('billing'); return; }
     setPlacesLoading(true);
     setNotice('');
     try {
@@ -306,7 +366,7 @@ function App() {
     anchor.href = url;
     anchor.download = `business-x-ray-${report.company.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const checkout = async (plan: 'pro' | 'business') => {
@@ -338,6 +398,7 @@ function App() {
   };
 
   const saveFinancialData = async () => {
+    if (!user) { setAuthOpen(true); setNotice('Inicia sesión para guardar datos financieros privados.'); return; }
     try {
       const payload = JSON.parse(financialJson);
       const response = await fetch('/api/business/authorized-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'financial', payload, source: 'Aportación del propietario verificada manualmente' }) });
@@ -387,18 +448,18 @@ function App() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || 'No se pudo eliminar la cuenta.');
       }
-      setUser(null);
-      setGoogleConnected(false);
-      setSavedReports([]);
-      setReport(null);
-      setAdminData(null);
+      clearAccountState();
       setPlaces([]);
-      setGscSites([]);
-      setGaAccounts([]);
-      setGscData(null);
-      setGaData(null);
-      setAccountPlan('free');
-      setAccountUsage({ used: 0, limit: 3 });
+      setSelectedModule(null);
+      setCompetitorUrl('');
+      setFinRevenue('');
+      setFinCosts('');
+      setFinCash('');
+      setFinBurn('');
+      setFinancialJson('');
+      setMonthlyVisitors('');
+      setAvgTicket('');
+      setGoogleBillingAllowed(false);
       setView('landing');
       setNotice('La cuenta y sus datos guardados se han eliminado.');
     } catch (error) {
@@ -415,9 +476,11 @@ function App() {
       const response = await fetch('/api/admin/overview', { credentials: 'include' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'No se pudo cargar el panel de administración.');
+      setIsAdmin(true);
       setAdminData(data);
     } catch (error) {
       setAdminData(null);
+      setIsAdmin(false);
       setNotice(error instanceof Error ? error.message : 'Acceso restringido.');
     } finally {
       setAdminLoading(false);
@@ -431,7 +494,7 @@ function App() {
     { id: 'modules' as View, label: '12 Módulos', icon: BarChart3 },
     { id: 'integrations' as View, label: 'Integraciones', icon: Globe2 },
     { id: 'billing' as View, label: 'Plan y facturación', icon: CreditCard },
-    { id: 'admin' as View, label: 'Admin & Base de Datos', icon: Database },
+    ...(isAdmin ? [{ id: 'admin' as View, label: 'Admin & Base de Datos', icon: Database }] : []),
     { id: 'settings' as View, label: 'Ajustes', icon: Settings2 },
   ];
 
@@ -567,9 +630,9 @@ function App() {
                   <div className="heading"><div><span className="eyebrow">FUENTES DE DATOS</span><h1>Integraciones y Business Finder</h1><p>Autoriza fuentes con permisos de lectura. Nunca almacenamos contraseñas.</p></div></div>
                   <div className="integration-card">
                     <div className="integration-icon">G</div>
-                    <div><h2>Google Analytics + Search Console</h2><p>Mide tráfico, consultas, páginas y rendimiento de búsqueda en tiempo real.</p></div>
+                    <div><h2>Google Analytics + Search Console</h2><p>Consulta métricas autorizadas del período seleccionado; la conexión y el plan Pro/Business son necesarios.</p></div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button className={googleConnected ? 'quiet-button' : 'primary-button'} onClick={connectGoogle}>{googleConnected ? 'Reconectar' : 'Conectar Google'}</button>
+                      {googleBillingAllowed ? <button className={googleConnected ? 'quiet-button' : 'primary-button'} onClick={connectGoogle}>{googleConnected ? 'Reconectar' : 'Conectar Google'}</button> : <span>Conectar y consultar Google requiere un plan Pro o Business activo.</span>}
                       {googleConnected && <button className="quiet-button" onClick={disconnectGoogle}>Desconectar</button>}
                     </div>
                   </div>
@@ -621,7 +684,7 @@ function App() {
                   )}
 
                   <div className="places-card">
-                    <div className="places-heading"><div><span className="eyebrow">BUSINESS FINDER · GOOGLE PLACES</span><h2>Buscar empresas, reseñas y competidores</h2></div></div>
+                    <div className="places-heading"><div><span className="eyebrow">GOOGLE PLACES</span><h2>Buscar fichas y valoraciones públicas</h2><p>Requiere la clave de Google Places; los datos pueden estar incompletos y sujetos a sus condiciones.</p></div></div>
                     <div className="places-form">
                       <input value={placeName} onChange={(event) => setPlaceName(event.target.value)} placeholder="Nombre del negocio" />
                       <input value={placeLocation} onChange={(event) => setPlaceLocation(event.target.value)} placeholder="Ciudad o región" />
@@ -659,7 +722,7 @@ function App() {
 
               {view === 'modules' && (
                 <section>
-                  <div className="heading"><div><span className="eyebrow">PLATAFORMA DE INTELIGENCIA</span><h1>12 módulos de diagnóstico</h1><p>Cada módulo combina señales verificables con el motor híbrido Gemini IA.</p></div><button className="primary-button" onClick={() => setView('new')}><Plus size={16} />Nuevo diagnóstico</button></div>
+                  <div className="heading"><div><span className="eyebrow">ANÁLISIS DE SEÑALES</span><h1>Módulos de revisión</h1><p>Los resultados reflejan únicamente las páginas muestreadas; algunos módulos usan cálculos hipotéticos o requieren servicios externos.</p></div><button className="primary-button" onClick={() => setView('new')}><Plus size={16} />Nuevo análisis</button></div>
                   <div className="module-grid">
                     {STITCH_MODULES.map((mod) => (
                       <article className="module-card" key={mod.number}>
@@ -674,7 +737,7 @@ function App() {
 
               {view === 'module-detail' && selectedModule && (
                 <section>
-                  <div className="heading"><div><span className="eyebrow">MÓDULO {selectedModule.number}</span><h1>{selectedModule.title}</h1><p>{selectedModule.description}</p></div><button className="quiet-button" onClick={() => setView('modules')}>Volver</button></div>
+                  <div className="heading"><div><span className="eyebrow">MÓDULO {selectedModule.number}</span><h1>{selectedModule.title}</h1><p>{selectedModule.description}</p><p style={{ color: '#64748b', fontSize: 12 }}>Resultado limitado a señales disponibles; no es una auditoría integral ni mide la salud del negocio.</p></div><button className="quiet-button" onClick={() => setView('modules')}>Volver</button></div>
                   <div className="form-card">
                     <label>Sitio web principal<input value={query} onChange={event => setQuery(event.target.value)} placeholder="https://" onKeyDown={event => event.key === 'Enter' && runModuleAnalysis()} /></label>
 
@@ -729,7 +792,7 @@ function App() {
 
               {view === 'billing' && (
                 <section>
-                  <div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan === 'free' ? 'Gratis' : accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div>
+                  <div className="heading"><div><span className="eyebrow">FACTURACIÓN</span><h1>Planes y suscripciones</h1><p>Plan actual: <strong>{accountPlan === 'free' ? 'Gratis' : plans[accountPlan]?.name || accountPlan}</strong>. Uso mensual: <strong>{accountUsage.used}/{accountUsage.limit}</strong>.</p></div>{accountPlan !== 'free' && <button className="quiet-button" onClick={openBillingPortal}><CreditCard size={16} />Administrar suscripción</button>}</div>
                   <div className="plan-grid">{(['free', 'pro', 'business'] as const).map((key) => { const plan = plans[key]; if (!plan) return null; return <article className={`plan-card ${accountPlan === key ? 'plan-current' : ''}`} key={key}><div><span className="eyebrow">{key === 'free' ? 'GRATIS' : key.toUpperCase()}</span><h2>{plan.name}</h2></div><div className="plan-price"><strong>{plan.price}</strong><span> € / mes</span></div><p>{plan.limit} análisis mensuales</p><ul>{plan.features.map(feature => <li key={feature}><ShieldCheck size={14} />{feature}</li>)}</ul>{key === 'free' ? <button className="quiet-button" disabled={accountPlan === 'free'}>{accountPlan === 'free' ? 'Plan actual' : 'Cambiar a Gratis'}</button> : <button className="primary-button" onClick={() => checkout(key as 'pro' | 'business')}>{accountPlan === key ? 'Plan actual' : 'Elegir plan'}</button>}</article>; })}</div>
                 </section>
               )}
@@ -828,7 +891,7 @@ function App() {
         </div>
       )}
 
-      <AuthPanel open={authOpen} onClose={() => setAuthOpen(false)} onUser={(nextUser) => { setUser(nextUser); setView('overview'); }} />
+      <AuthPanel open={authOpen} onClose={() => setAuthOpen(false)} onUser={acceptAuthenticatedUser} />
       <AiAssistantModal open={aiOpen} onClose={() => setAiOpen(false)} lang={lang} report={report} />
 
       {legalDoc && (

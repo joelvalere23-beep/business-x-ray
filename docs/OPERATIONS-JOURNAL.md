@@ -16,6 +16,17 @@ Pendiente:
 Datos o secretos incluidos: ninguno
 ```
 
+## 2 de enero de 2027
+
+```text
+Entorno: local (sandbox sin red)
+Cambio: endurecimiento SSRF IPv4/IPv6, validación financiera estricta, esquema PostgreSQL para consultation_requests y webhook_events.payload, limpieza de textos/copys conservadores, variables ADMIN_EMAILS y CONSULTATION_TO_EMAIL documentadas en .env.example.
+Prueba ejecutada: npm run build, tsc --noEmit (web y backend), pruebas unitarias offline de analyze-site.test.mjs.
+Resultado: compilación y typecheck sin errores; 3 pruebas offline de SSRF/URL aprobadas; la prueba en vivo contra example.com falló por falta de acceso DNS/red en el entorno local aislado.
+Pendiente: ejecutar npm test completo con red, aplicar database/schema.sql en PostgreSQL y desplegar/verificar en producción cuando corresponda.
+Datos o secretos incluidos: ninguno
+```
+
 ## 17 de diciembre de 2026
 
 ```text

@@ -16,9 +16,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'language',
     title: 'Website Scanner',
     description: {
-      es: 'Auditoría técnica de arquitectura web, velocidad, stack tecnológico y puntos de fuga de conversión.',
-      de: 'Technisches Audit von Web-Architektur, Geschwindigkeit, Tech-Stack und Conversion-Lecks.',
-      en: 'Technical audit of web architecture, speed, tech stack, and conversion leaks.',
+      es: 'Revisión de señales observables de SEO, contenido, contacto y estructura HTML de páginas públicas.',
+      de: 'Prüfung beobachtbarer SEO-, Inhalts-, Kontakt- und HTML-Signale öffentlicher Seiten.',
+      en: 'Review of observable SEO, content, contact, and HTML signals on public pages.',
     },
   },
   {
@@ -26,9 +26,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'troubleshoot',
     title: 'Digital X-Ray',
     description: {
-      es: 'Evaluación profunda de madurez digital, canales de adquisición y coherencia de marca.',
-      de: 'Tiefgehende Bewertung der digitalen Reife, Akquise-Kanäle und Marken-Kohärenz.',
-      en: 'Deep evaluation of digital maturity, acquisition channels, and brand consistency.',
+      es: 'Resumen de señales visibles de marca, contenido y canales enlazados en las páginas consultadas.',
+      de: 'Zusammenfassung sichtbarer Marken-, Inhalts- und verknüpfter Kanalsignale der untersuchten Seiten.',
+      en: 'Summary of visible brand, content, and linked-channel signals on sampled pages.',
     },
   },
   {
@@ -46,9 +46,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'reviews',
     title: 'Reputation X-Ray',
     description: {
-      es: 'Monitorización de señales de confianza, reseñas públicas verificadas y percepción.',
-      de: 'Überwachung von Vertrauenssignalen, öffentlichen Bewertungen und Wahrnehmung.',
-      en: 'Monitoring of trust signals, verified public reviews, and brand perception.',
+      es: 'Consulta opcional de ficha y valoraciones públicas de Places si la integración está configurada.',
+      de: 'Optionale Abfrage öffentlicher Places-Einträge und Bewertungen bei konfigurierter Integration.',
+      en: 'Optional lookup of public Places listings and ratings when the integration is configured.',
     },
   },
   {
@@ -66,9 +66,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'precision_manufacturing',
     title: 'Operations X-Ray',
     description: {
-      es: 'Detección de cuellos de botella en captación, formularios, flujos y contacto.',
-      de: 'Erkennung von Engpässen bei Lead-Erfassung, Formularen, Flows und Kontakt.',
-      en: 'Detection of bottlenecks in lead capture, forms, flows, and contact channels.',
+      es: 'Detección heurística de enlaces de contacto, formularios y canales presentes en HTML público.',
+      de: 'Heuristische Erkennung von Kontaktlinks, Formularen und Kanälen im öffentlichen HTML.',
+      en: 'Heuristic detection of contact links, forms, and channels in public HTML.',
     },
   },
   {
@@ -86,9 +86,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'auto_awesome',
     title: 'AI Opportunities',
     description: {
-      es: 'Identificación automática de palancas de automatización e IA de alto impacto.',
-      de: 'Automatische Identifikation wirkungsvoller KI- und Automatisierungshebel.',
-      en: 'Automatic identification of high-impact AI and automation levers.',
+      es: 'Sugerencias basadas en señales HTML y recomendaciones generadas solo si Gemini está configurado.',
+      de: 'Vorschläge anhand von HTML-Signalen; KI-Empfehlungen nur bei konfiguriertem Gemini.',
+      en: 'Suggestions from HTML signals; AI recommendations require configured Gemini access.',
     },
   },
   {
@@ -96,9 +96,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'trending_up',
     title: 'Growth Scenarios',
     description: {
-      es: 'Simulación de escenarios de expansión, palancas de conversión y sensibilidad al riesgo.',
-      de: 'Simulation von Wachstumsszenarien, Conversion-Hebeln und Risikosensitivität.',
-      en: 'Simulation of growth scenarios, conversion levers, and risk sensitivity.',
+      es: 'Cálculos hipotéticos basados en visitas y ticket que introduce el usuario; no son previsiones.',
+      de: 'Hypothetische Berechnungen anhand eingegebener Besuche und Auftragswerte, keine Prognosen.',
+      en: 'Hypothetical calculations from user-entered visits and ticket size, not forecasts.',
     },
   },
   {
@@ -106,9 +106,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'lightbulb',
     title: 'Solution Generator',
     description: {
-      es: 'Hoja de ruta accionable con iniciativas priorizadas por impacto, esfuerzo y evidencia.',
-      de: 'Umsetzbarer Fahrplan mit Initiativen priorisiert nach Wirkung, Aufwand und Beleg.',
-      en: 'Actionable roadmap with initiatives prioritized by impact, effort, and evidence.',
+      es: 'Lista de acciones sugeridas a partir de señales no detectadas en las páginas consultadas.',
+      de: 'Vorgeschlagene Maßnahmen anhand nicht erkannter Signale der untersuchten Seiten.',
+      en: 'Suggested actions based on signals not detected on sampled pages.',
     },
   },
   {
@@ -116,9 +116,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'description',
     title: 'Executive Reports',
     description: {
-      es: 'Generación instantánea de informes ejecutivos exportables en JSON y PDF.',
-      de: 'Sofortige Erstellung exportierbarer Executive Reports als JSON und PDF.',
-      en: 'Instant generation of exportable executive reports in JSON and PDF.',
+      es: 'Vista ejecutiva imprimible y exportación de datos JSON del análisis.',
+      de: 'Druckbare Executive-Ansicht und JSON-Export der Analyse.',
+      en: 'Printable executive view and JSON export of the analysis.',
     },
   },
   {
@@ -126,9 +126,9 @@ export const STITCH_MODULES: LandingModuleItem[] = [
     icon: 'graphic_eq',
     title: 'Voice & AI Assistant',
     description: {
-      es: 'Asistente conversacional y de voz IA conectado a tu diagnóstico en tiempo real.',
-      de: 'KI-Sprach- und Chat-Assistent verbunden mit Ihrer Echtzeit-Diagnose.',
-      en: 'AI voice and chat assistant connected to your real-time diagnostic.',
+      es: 'Chat con síntesis de voz opcional en navegador; voz telefónica no incluida.',
+      de: 'Chat mit optionaler Browser-Sprachausgabe; keine Telefonie enthalten.',
+      en: 'Chat with optional browser speech output; telephone voice service is not included.',
     },
   },
 ];
@@ -165,90 +165,90 @@ const COPY: Record<Lang, {
 }> = {
   es: {
     navPlatform: 'Plataforma',
-    navModules: '12 Módulos',
-    navDiagnostic: 'Diagnóstico IA',
+    navModules: 'Módulos',
+    navDiagnostic: 'Análisis público',
     navPricing: 'Precios',
     navContact: 'Contacto',
     login: 'Login',
     register: 'Registro',
     dashboard: 'Ir al Dashboard',
-    statusPill: '12 MÓDULOS DISPONIBLES · COBERTURA SEGÚN FUENTES',
+    statusPill: 'ANÁLISIS DE SEÑALES PÚBLICAS · COBERTURA SEGÚN FUENTES',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
     heroSub: 'Explora señales públicas de sitios web y, cuando estén configuradas y autorizadas, fuentes externas. Cada informe indica evidencia, cobertura y limitaciones; no sustituye una auditoría empresarial.',
     searchPlaceholder: 'Introduce URL HTTPS o nombre comercial',
     countryLabel: 'País',
     sectorLabel: 'Sector',
     startBtn: 'START BUSINESS DIAGNOSTIC',
-    stat1Label: 'Módulos de diagnóstico activos',
+    stat1Label: 'Módulos de revisión disponibles',
     stat2Label: 'Fuentes sujetas a disponibilidad',
     stat3Label: 'Duración según la fuente',
     modulesEyebrow: 'ARQUITECTURA MODULAR',
-    modulesTitle: '12 Módulos de Inteligencia',
-    modulesSub: 'Cada diagnóstico activa motores especializados para entregar una radiografía integral con hechos, señales observadas e hipótesis trazables.',
-    modulesSync: 'Sincronización en tiempo real',
+    modulesTitle: 'Módulos de revisión pública',
+    modulesSub: 'Los módulos filtran señales HTML públicas y muestran fuentes, limitaciones y servicios externos cuando están disponibles.',
+    modulesSync: 'Cobertura según las fuentes consultadas',
     pricingEyebrow: 'MODELOS DE LICENCIA',
-    pricingTitle: 'Planes de Suscripción',
-    pricingSub: 'Escala tu capacidad de diagnóstico corporativo desde auditorías puntuales hasta inteligencia continua para toda tu organización.',
+    pricingTitle: 'Planes piloto',
+    pricingSub: 'Límites y funciones sujetos a servicios externos. Confirma precio y condiciones en Stripe antes de contratar.',
     faqEyebrow: 'SOPORTE EJECUTIVO',
     faqTitle: 'Preguntas Frecuentes',
     fabAi: 'HABLAR CON BUSINESS X-RAY AI',
   },
   de: {
     navPlatform: 'Plattform',
-    navModules: '12 Module',
-    navDiagnostic: 'KI-Diagnose',
+    navModules: 'Module',
+    navDiagnostic: 'Öffentliche Analyse',
     navPricing: 'Preise',
     navContact: 'Kontakt',
     login: 'Anmelden',
     register: 'Registrieren',
     dashboard: 'Zum Dashboard',
-    statusPill: '12 MODULE VERFÜGBAR · ABDECKUNG ABHÄNGIG VON QUELLEN',
+    statusPill: 'PRÜFUNG ÖFFENTLICHER SIGNALE · ABDECKUNG ABHÄNGIG VON QUELLEN',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
     heroSub: 'Untersuchen Sie öffentliche Website-Signale und, sofern eingerichtet und autorisiert, externe Quellen. Jeder Bericht weist Belege, Abdeckung und Einschränkungen aus und ersetzt kein vollständiges Unternehmens-Audit.',
     searchPlaceholder: 'HTTPS-URL oder Firmennamen eingeben',
     countryLabel: 'Land',
     sectorLabel: 'Branche',
     startBtn: 'DIAGNOSE STARTEN',
-    stat1Label: 'Aktive Diagnosemodule',
+    stat1Label: 'Verfügbare Prüfungsmodule',
     stat2Label: 'Quellen je nach Verfügbarkeit',
     stat3Label: 'Dauer abhängig von der Quelle',
     modulesEyebrow: 'MODULARE ARCHITEKTUR',
-    modulesTitle: '12 Intelligenz-Module',
-    modulesSub: 'Jede Diagnose aktiviert spezialisierte Engines für eine 360-Grad-Analyse mit nachvollziehbaren Fakten und Empfehlungen.',
-    modulesSync: 'Echtzeit-Synchronisierung',
+    modulesTitle: 'Module zur Prüfung öffentlicher Signale',
+    modulesSub: 'Module filtern öffentliche HTML-Signale und zeigen Belege, Einschränkungen sowie verfügbare externe Dienste.',
+    modulesSync: 'Abdeckung abhängig von den Quellen',
     pricingEyebrow: 'LIZENZMODELLE',
-    pricingTitle: 'Abonnement-Pläne',
-    pricingSub: 'Skalieren Sie Ihre Unternehmensdiagnose von Einzel-Audits bis hin zur kontinuierlichen Analyse für Ihr Team.',
+    pricingTitle: 'Pilotpläne',
+    pricingSub: 'Nutzungslimits und Funktionen hängen von externen Diensten ab. Prüfen Sie Preis und Bedingungen im Stripe-Checkout.',
     faqEyebrow: 'EXECUTIVE SUPPORT',
     faqTitle: 'Häufige Fragen',
     fabAi: 'MIT BUSINESS X-RAY AI SPRECHEN',
   },
   en: {
     navPlatform: 'Platform',
-    navModules: '12 Modules',
-    navDiagnostic: 'AI Diagnostic',
+    navModules: 'Modules',
+    navDiagnostic: 'Public analysis',
     navPricing: 'Pricing',
     navContact: 'Contact',
     login: 'Login',
     register: 'Sign Up',
     dashboard: 'Open Dashboard',
-    statusPill: '12 MODULES AVAILABLE · COVERAGE DEPENDS ON SOURCES',
+    statusPill: 'PUBLIC SIGNAL REVIEW · COVERAGE DEPENDS ON SOURCES',
     heroTitle: 'SEE THE PROBLEM. DISCOVER THE OPPORTUNITY. TRANSFORM THE BUSINESS.',
     heroSub: 'Explore public website signals and, when configured and authorized, external sources. Each report states its evidence, coverage, and limitations; it is not a complete business audit.',
     searchPlaceholder: 'Enter HTTPS URL or business name',
     countryLabel: 'Country',
     sectorLabel: 'Sector',
     startBtn: 'START BUSINESS DIAGNOSTIC',
-    stat1Label: 'Active diagnostic modules',
+    stat1Label: 'Available review modules',
     stat2Label: 'Sources depend on availability',
     stat3Label: 'Duration depends on sources',
     modulesEyebrow: 'MODULAR ARCHITECTURE',
-    modulesTitle: '12 Intelligence Modules',
-    modulesSub: 'Every diagnostic runs specialized engines to deliver a complete X-ray separating observed facts from AI hypotheses.',
-    modulesSync: 'Real-time synchronization',
+    modulesTitle: 'Public-signal review modules',
+    modulesSub: 'Modules filter public HTML signals and show evidence, limitations, and external services when available.',
+    modulesSync: 'Coverage depends on consulted sources',
     pricingEyebrow: 'LICENSING MODELS',
-    pricingTitle: 'Subscription Plans',
-    pricingSub: 'Scale your corporate diagnostic capacity from one-off audits to continuous intelligence for your organization.',
+    pricingTitle: 'Pilot plans',
+    pricingSub: 'Limits and functions depend on external services. Confirm the displayed price and terms in Stripe Checkout.',
     faqEyebrow: 'EXECUTIVE SUPPORT',
     faqTitle: 'Frequently Asked Questions',
     fabAi: 'TALK TO BUSINESS X-RAY AI',
@@ -308,8 +308,8 @@ export default function LandingPage({
       a: 'El módulo comparativo puede contrastar señales HTML públicas si proporcionas la URL HTTPS de ambos sitios. No accede a ventas, conversiones ni información interna de terceros.'
     },
     {
-      q: '¿Cómo garantizan la seguridad y confidencialidad de los diagnósticos?',
-      a: 'Las sesiones usan cookies HTTP-only, los tokens OAuth se cifran con AES-256-GCM en servidor, y el escáner bloquea redes privadas (protección SSRF). Los datos financieros privados solo se analizan si tú los aportas explícitamente.',
+      q: '¿El análisis es una auditoría completa del negocio?',
+      a: 'No. El resultado resume señales observables de las páginas públicas consultadas. No mide ventas, rentabilidad ni desempeño comercial y no sustituye asesoría profesional.',
     },
   ];
 
@@ -506,9 +506,9 @@ export default function LandingPage({
                   <strong>19€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>30 diagnósticos completos/mes</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Acceso a los 12 Módulos IA</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Google Search Console y Analytics 4</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>30 análisis mensuales</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Módulos de revisión de señales públicas</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#0f213e' }}>check_circle</span><span>Google con conexión autorizada activa</span></li>
                 </ul>
               </div>
               <button type="button" className="bx-btn-primary" style={{ width: '100%' }} onClick={() => onCheckoutPlan('pro')}>
@@ -525,9 +525,9 @@ export default function LandingPage({
                   <strong>49€</strong><span>/mes</span>
                 </div>
                 <ul className="bx-plan-list">
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>150 diagnósticos al mes</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>12 Módulos + Simulador Growth Scenarios</span></li>
-                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>GSC, GA4, Places y Asistente IA</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>150 análisis mensuales</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Módulos de revisión + escenarios hipotéticos</span></li>
+                  <li><span className="material-symbols-outlined" style={{ fontSize: 18, color: '#735c00' }}>check_circle</span><span>Google, Places y Gemini sujetos a configuración</span></li>
                 </ul>
               </div>
               <button type="button" className="bx-btn-gold" onClick={() => onCheckoutPlan('business')}>
@@ -629,15 +629,7 @@ export default function LandingPage({
               <ul>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>mail</span>
-                  <a href="mailto:alnel2310@businessxray.es">alnel2310@businessxray.es</a>
-                </li>
-                <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>mail</span>
-                  <a href="mailto:joelvalere23@gmail.com">joelvalere23@gmail.com</a>
-                </li>
-                <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>chat</span>
-                  <a href="https://wa.me/4915510142780" target="_blank" rel="noreferrer">WhatsApp: +49 155 101 42780</a>
+                  <span>Contacto disponible mediante el formulario de consulta.</span>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(215,226,255,0.85)' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#fed65b' }}>location_on</span>

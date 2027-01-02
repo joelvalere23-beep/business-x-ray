@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Lang } from './LandingPage';
 
 type ChatMessage = { role: 'user' | 'assistant'; text: string };
@@ -8,6 +8,7 @@ type Props = {
   onClose: () => void;
   lang: Lang;
   report: {
+    id?: string;
     company?: string;
     url?: string;
     score?: number;
@@ -30,6 +31,16 @@ export default function AiAssistantModal({ open, onClose, lang, report }: Props)
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setMessages([{
+      role: 'assistant',
+      text: report?.company
+        ? `Contexto limitado al informe público de ${report.company} (${report.score ?? 0}/100). Puedo resumir sus señales, no inferir datos privados.`
+        : 'Asistente opcional. Las respuestas automáticas pueden ser inexactas y dependen de la configuración de Gemini.',
+    }]);
+  }, [open, report?.id, report?.company, report?.score]);
 
   if (!open) return null;
 
@@ -97,9 +108,9 @@ export default function AiAssistantModal({ open, onClose, lang, report }: Props)
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="material-symbols-outlined" style={{ color: '#fed65b' }}>graphic_eq</span>
             <div>
-              <strong style={{ display: 'block', fontSize: 15 }}>BUSINESS X-RAY AI</strong>
+              <strong style={{ display: 'block', fontSize: 15 }}>ASISTENTE BUSINESS X-RAY</strong>
               <small style={{ color: '#d7e2ff', fontSize: 11 }}>
-                {report?.company ? `Contexto: ${report.company}` : 'Asistente ejecutivo'}
+                {report?.company ? `Informe observado: ${report.company}` : 'Asistente opcional'}
               </small>
             </div>
           </div>
@@ -147,7 +158,8 @@ export default function AiAssistantModal({ open, onClose, lang, report }: Props)
               {msg.text}
             </div>
           ))}
-          {loading && <div style={{ fontSize: 12, color: '#64748b' }}>Pensando con evidencia…</div>}
+          {loading && <div style={{ fontSize: 12, color: '#64748b' }}>Preparando respuesta…</div>}
+          <small style={{ color: '#64748b', fontSize: 11 }}>La respuesta puede contener errores; verifica sus datos antes de actuar.</small>
         </div>
 
         <form

@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { LogIn, UserPlus, X } from 'lucide-react';
 
-export type AuthUser = { id?: string; sub: string; email: string; name: string };
+export type AuthUser = { id?: string; sub: string; email: string; name: string; companyName?: string; isAdmin?: boolean };
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 
 export default function AuthPanel({ open, onClose, onUser }: { open: boolean; onClose: () => void; onUser: (user: AuthUser | null) => void }) {
@@ -28,6 +28,18 @@ export default function AuthPanel({ open, onClose, onUser }: { open: boolean; on
     } else if (reset) { setToken(reset); setMode('reset'); setNotice('Elige una contraseña nueva.'); }
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const params = new URLSearchParams(location.search);
+    const reset = params.get('reset');
+    if (reset) {
+      setToken(reset);
+      setMode('reset');
+      setError('');
+      setNotice('Elige una contraseña nueva.');
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const submit = async (event: FormEvent) => {
@@ -38,7 +50,12 @@ export default function AuthPanel({ open, onClose, onUser }: { open: boolean; on
       const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await response.json();
       if (!response.ok) throw Object.assign(new Error(data.error || 'No se pudo completar la solicitud.'), { code: data.code });
-      if (mode === 'login') { onUser(data.user); onClose(); }
+      if (mode === 'login') {
+        const meResponse = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' });
+        const session = meResponse.ok ? await meResponse.json() : null;
+        onUser({ ...data.user, ...(session?.isAdmin ? { isAdmin: true } : {}), ...(session?.user?.companyName ? { companyName: session.user.companyName } : {}) });
+        onClose();
+      }
       else if (mode === 'register') { setNotice(data.message); setDevLink(data.verificationUrl || ''); setMode('login'); }
       else if (mode === 'reset') { setNotice(data.message); setMode('login'); setPassword(''); history.replaceState({}, '', location.pathname); }
       else { setNotice(data.message); setDevLink(data.resetUrl || ''); }

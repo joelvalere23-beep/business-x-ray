@@ -29,6 +29,13 @@ const sessionSecret = JWT_SECRET || 'local-development-only-secret-change-before
 const authSchema = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), name: z.string().trim().min(2).max(100).optional(), companyName: z.string().trim().max(150).optional() });
 const isSafeHttps = (value: string) => { try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; } };
 const reportSchema = z.object({ id: z.string().uuid(), company: z.string().max(300), url: z.string().url().max(2048).refine(isSafeHttps), createdAt: z.string().datetime(), score: z.number().int().min(0).max(100), findings: z.array(z.object({ id: z.string().max(100), category: z.string().max(100).optional(), title: z.string().max(300), status: z.enum(['found', 'missing', 'limited']), detail: z.string().max(3000), recommendation: z.string().max(2000).optional(), evidence: z.string().max(5000).optional(), url: z.string().url().max(2048).refine(isSafeHttps).optional() })).max(100), coverage: z.string().max(500), limitations: z.array(z.string().max(500)).max(30), pages: z.array(z.string().url().max(2048).refine(isSafeHttps)).max(5).optional() });
+const financialPayloadSchema = z.object({
+  revenue: z.number().finite().nonnegative().max(1_000_000_000_000).optional(),
+  costs: z.number().finite().nonnegative().max(1_000_000_000_000).optional(),
+  margin: z.number().finite().min(-100).max(100).optional(),
+  cash: z.number().finite().nonnegative().max(1_000_000_000_000).optional(),
+  monthlyBurn: z.number().finite().nonnegative().max(1_000_000_000_000).optional(),
+}).strict().refine((payload) => Object.keys(payload).length > 0, 'Introduce al menos una cifra financiera.');
 const publicUser = (user: { id: string; email: string; name: string; company_name?: string | null }) => ({ id: user.id, sub: user.id, email: user.email, name: user.name, companyName: user.company_name || '' });
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const passwordMaterial = (password: string) => `sha256:${hash(password)}`;
@@ -65,10 +72,16 @@ async function distributedLimit(req: express.Request, res: express.Response, key
   }
   const identity = `${keyType}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
   const bucket = hash(`${process.env.RATE_LIMIT_SECRET || sessionSecret}:${identity}`);
-  const result = await pool.query(`INSERT INTO api_rate_limits(bucket_key,window_started,hits) VALUES($1,NOW(),1)
-    ON CONFLICT(bucket_key) DO UPDATE SET hits=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN 1 ELSE api_rate_limits.hits+1 END,
-      window_started=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN NOW() ELSE api_rate_limits.window_started END
-    RETURNING hits`, [bucket, windowSeconds]);
+  let result;
+  try {
+    result = await pool.query(`INSERT INTO api_rate_limits(bucket_key,window_started,hits) VALUES($1,NOW(),1)
+      ON CONFLICT(bucket_key) DO UPDATE SET hits=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN 1 ELSE api_rate_limits.hits+1 END,
+        window_started=CASE WHEN api_rate_limits.window_started<=NOW()-($2 * INTERVAL '1 second') THEN NOW() ELSE api_rate_limits.window_started END
+      RETURNING hits`, [bucket, windowSeconds]);
+  } catch {
+    res.status(503).json({ error: 'El limitador de solicitudes no está disponible temporalmente.' });
+    return false;
+  }
   if (Math.random() < 0.01) void pool.query("DELETE FROM api_rate_limits WHERE window_started<NOW()-INTERVAL '24 hours'").catch(() => undefined);
   if (Number(result.rows[0].hits) > max) { res.status(429).json({ error: 'Demasiadas solicitudes. Prueba más tarde.' }); return false; }
   if (Math.random() < 0.01) {
@@ -191,8 +204,11 @@ async function enforceAnalysisQuota(userId: string, res: express.Response) {
     if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= limit) { await client.query('ROLLBACK'); res.status(429).json({ error: `Has alcanzado el límite mensual de tu plan (${limit} análisis).` }); return false; }
     await client.query('INSERT INTO analysis_reservations(id,user_id,period_start,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'2 minutes\')', [id, userId, usage.rows[0].period_start]);
     await client.query('COMMIT'); res.locals.analysisReservation = { id, userId, periodStart: usage.rows[0].period_start };
-  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; }
-  finally { client.release(); }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    res.status(503).json({ error: 'No se pudo reservar la cuota de análisis. Inténtalo de nuevo.' });
+    return false;
+  } finally { client.release(); }
   res.locals.plan = plan; res.locals.monthlyLimit = limit; return true;
 }
 async function enforceGuestAnalysisQuota(req: express.Request, res: express.Response) {
@@ -208,7 +224,11 @@ async function enforceGuestAnalysisQuota(req: express.Request, res: express.Resp
     if (Number(usage.rows[0].used) + Number(pending.rows[0].count) >= 3) { await client.query('ROLLBACK'); res.status(429).json({ error: 'Has alcanzado los 3 análisis gratuitos de este mes. Crea una cuenta para guardar tus informes.' }); return false; }
     await client.query('INSERT INTO analysis_reservations(id,quota_key,period_start,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL \'2 minutes\')', [id, bucketKey, usage.rows[0].period_start]);
     await client.query('COMMIT'); res.locals.analysisReservation = { id, bucketKey, periodStart: usage.rows[0].period_start };
-  } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    res.status(503).json({ error: 'No se pudo reservar la cuota de análisis. Inténtalo de nuevo.' });
+    return false;
+  }
   finally { client.release(); }
   return true;
 }
@@ -266,31 +286,47 @@ app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: 
   const signature = req.get('stripe-signature') || '';
   try {
     const raw = req.body as Buffer;
+    await pool.query('ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS payload JSONB');
     if (!verifyStripeSignature(raw, signature, secret)) return res.status(400).send('Invalid webhook signature');
     const event = JSON.parse(raw.toString('utf8'));
-    if ((await pool.query('SELECT 1 FROM webhook_events WHERE id=$1', [event.id])).rows.length) return res.json({ received: true, duplicate: true });
-    const object = event.data?.object;
-    if (['checkout.session.completed', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'].includes(event.type)) {
-      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
-      let userId = object.metadata?.userId;
-      if (!userId && customer) userId = (await pool!.query('SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1', [customer])).rows[0]?.user_id;
-      if (userId && event.type !== 'checkout.session.completed') {
-        const priceId = object.items?.data?.[0]?.price?.id;
-        const plan = priceId === process.env.STRIPE_PRICE_BUSINESS ? 'business' : priceId === process.env.STRIPE_PRICE_PRO ? 'pro' : 'free';
-        await pool!.query(`INSERT INTO subscriptions(user_id,stripe_subscription_id,stripe_price_id,plan,status,current_period_end,cancel_at_period_end)
-          VALUES($1,$2,$3,$4,$5,to_timestamp($6),$7) ON CONFLICT(user_id) DO UPDATE SET stripe_subscription_id=EXCLUDED.stripe_subscription_id,stripe_price_id=EXCLUDED.stripe_price_id,plan=EXCLUDED.plan,status=EXCLUDED.status,current_period_end=EXCLUDED.current_period_end,cancel_at_period_end=EXCLUDED.cancel_at_period_end,updated_at=NOW()`, [userId, object.id, priceId || null, plan, object.status || 'canceled', object.current_period_end || null, Boolean(object.cancel_at_period_end)]);
+    if (!event?.id || typeof event.type !== 'string' || !event.data?.object) return res.status(400).send('Invalid webhook event');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query("INSERT INTO webhook_events(id,provider,payload) VALUES($1,'stripe',$2::jsonb) ON CONFLICT(id) DO NOTHING RETURNING id", [event.id, JSON.stringify({ type: event.type, objectId: event.data.object.id, created: event.created })]);
+      if (!inserted.rowCount) {
+        await client.query('COMMIT');
+        return res.json({ received: true, duplicate: true });
       }
+      const object = event.data.object;
+      const subscriptionEvents = ['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
+      if (subscriptionEvents.includes(event.type)) {
+        const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+        const userId = object.metadata?.userId || (customer ? (await client.query('SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1', [customer])).rows[0]?.user_id : null);
+        if (userId) {
+          const priceId = object.items?.data?.[0]?.price?.id || null;
+          const plan = priceId && priceId === process.env.STRIPE_PRICE_BUSINESS ? 'business' : priceId && priceId === process.env.STRIPE_PRICE_PRO ? 'pro' : 'free';
+          const status = event.type === 'customer.subscription.deleted' ? 'canceled' : object.status || 'incomplete';
+          await client.query(`INSERT INTO subscriptions(user_id,stripe_subscription_id,stripe_price_id,plan,status,current_period_end,cancel_at_period_end)
+            VALUES($1,$2,$3,$4,$5,CASE WHEN $6::bigint IS NULL THEN NULL ELSE to_timestamp($6) END,$7)
+            ON CONFLICT(user_id) DO UPDATE SET stripe_subscription_id=EXCLUDED.stripe_subscription_id,stripe_price_id=EXCLUDED.stripe_price_id,plan=EXCLUDED.plan,status=EXCLUDED.status,current_period_end=EXCLUDED.current_period_end,cancel_at_period_end=EXCLUDED.cancel_at_period_end,updated_at=NOW()`, [userId, object.id, priceId, plan, status, object.current_period_end ?? null, Boolean(object.cancel_at_period_end)]);
+        }
+      }
+      if (event.type === 'invoice.payment_failed' || event.type === 'invoice.paid') {
+        const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+        const subscription = typeof object.subscription === 'string' ? object.subscription : object.subscription?.id;
+        const status = event.type === 'invoice.payment_failed' ? 'past_due' : 'active';
+        if (subscription) await client.query('UPDATE subscriptions SET status=$2,updated_at=NOW() WHERE stripe_subscription_id=$1', [subscription, status]);
+        else if (customer) await client.query('UPDATE subscriptions SET status=$2,updated_at=NOW() WHERE user_id=(SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1)', [customer, status]);
+      }
+      await client.query('COMMIT');
+      res.json({ received: true });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
     }
-    if (event.type === 'invoice.payment_failed') {
-      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
-      if (customer) await pool!.query("UPDATE subscriptions SET status='past_due',updated_at=NOW() WHERE user_id=(SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1)", [customer]);
-    }
-    if (event.type === 'invoice.paid') {
-      const customer = typeof object.customer === 'string' ? object.customer : object.customer?.id;
-      if (customer) await pool!.query("UPDATE subscriptions SET status='active',updated_at=NOW() WHERE user_id=(SELECT user_id FROM billing_customers WHERE stripe_customer_id=$1)", [customer]);
-    }
-    await pool.query("INSERT INTO webhook_events(id,provider) VALUES($1,'stripe') ON CONFLICT(id) DO NOTHING", [event.id]);
-    res.json({ received: true });
   } catch (error) { console.error('Stripe webhook processing failed', error instanceof Error ? error.message : 'unknown error'); res.status(400).send('Webhook could not be processed'); }
 });
 app.use(express.json({ limit: '1mb' }));
@@ -302,10 +338,13 @@ function validSecret(value: string | undefined, prefix: string) {
 app.get('/api/health', async (_req, res) => {
   let database = false; if (pool) { try { await pool.query('SELECT 1'); database = true; } catch { database = false; } }
   const email = validSecret(process.env.RESEND_API_KEY, 're_') && Boolean(process.env.EMAIL_FROM && !process.env.EMAIL_FROM.includes('example.com'));
-  const billing = Boolean(process.env.STRIPE_SECRET_KEY && (process.env.STRIPE_SECRET_KEY.startsWith('sk_test_') || process.env.STRIPE_SECRET_KEY.startsWith('rk_test_')) && !process.env.STRIPE_SECRET_KEY.includes('xxxxxxxx') && validSecret(process.env.STRIPE_WEBHOOK_SECRET, 'whsec_') && Boolean(process.env.STRIPE_PRICE_PRO && !process.env.STRIPE_PRICE_PRO.includes('xxxxxxxx') && process.env.STRIPE_PRICE_BUSINESS && !process.env.STRIPE_PRICE_BUSINESS.includes('yyyyyyyy')));
+  const stripeKey = process.env.STRIPE_SECRET_KEY || '';
+  const stripeConfigured = /^(sk|rk)_(test|live)_/.test(stripeKey) && !stripeKey.includes('xxxxxxxx');
+  const billing = stripeConfigured && validSecret(process.env.STRIPE_WEBHOOK_SECRET, 'whsec_') && Boolean(process.env.STRIPE_PRICE_PRO && !process.env.STRIPE_PRICE_PRO.includes('xxxxxxxx') && process.env.STRIPE_PRICE_BUSINESS && !process.env.STRIPE_PRICE_BUSINESS.includes('yyyyyyyy'));
   const googleOAuth = Boolean(process.env.GOOGLE_CLIENT_ID?.endsWith('.apps.googleusercontent.com') && process.env.GOOGLE_CLIENT_SECRET && !process.env.GOOGLE_CLIENT_SECRET.includes('your-google') && process.env.TOKEN_ENCRYPTION_KEY && !process.env.TOKEN_ENCRYPTION_KEY.includes('replace-with'));
   const companySearch = validSecret(process.env.GOOGLE_PLACES_API_KEY, 'AIza');
-  res.json({ ok: true, services: { database, email, billing, googleOAuth, companySearch } });
+  const adminConfigured = (process.env.ADMIN_EMAILS || '').split(',').some((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
+  res.json({ ok: true, services: { database, email, billing, googleOAuth, companySearch, adminConfigured } });
 });
 
 app.post('/api/auth/register', async (req, res) => {
@@ -330,9 +369,11 @@ app.post('/api/auth/verify', async (req, res) => {
   const token = z.string().min(32).max(128).safeParse(req.body?.token);
   if (!token.success) return res.status(400).json({ error: 'Enlace de verificación inválido.' });
   try {
-    const result = await pool!.query(`UPDATE users SET email_verified=TRUE,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='verify' AND expires_at>NOW()) RETURNING id,email,name,company_name`, [hash(token.data)]);
+    const result = await pool!.query(`WITH consumed AS (
+      DELETE FROM email_tokens WHERE token_hash=$1 AND purpose='verify' AND expires_at>NOW() RETURNING user_id
+    ) UPDATE users u SET email_verified=TRUE,updated_at=NOW() FROM consumed c WHERE u.id=c.user_id RETURNING u.id,u.email,u.name,u.company_name`, [hash(token.data)]);
     if (!result.rows.length) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Solicita otro.' });
-    await pool!.query("DELETE FROM email_tokens WHERE token_hash=$1", [hash(token.data)]); await setSession(res, result.rows[0]);
+    await setSession(res, result.rows[0]);
     res.json({ user: publicUser(result.rows[0]), message: 'Correo verificado.' });
   } catch { res.status(500).json({ error: 'No se pudo verificar el correo.' }); }
 });
@@ -379,10 +420,12 @@ app.post('/api/auth/reset-password', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'El enlace y la nueva contraseña (12–128 caracteres) son obligatorios.' });
   try {
     const passwordHash = await hashPassword(parsed.data.password);
-    const updated = await pool!.query(`UPDATE users SET password_hash=$2,updated_at=NOW() WHERE id=(SELECT user_id FROM email_tokens WHERE token_hash=$1 AND purpose='reset' AND expires_at>NOW()) RETURNING id`, [hash(parsed.data.token), passwordHash]);
+    const updated = await pool!.query(`WITH consumed AS (
+      DELETE FROM email_tokens WHERE token_hash=$1 AND purpose='reset' AND expires_at>NOW() RETURNING user_id
+    ) UPDATE users u SET password_hash=$2,updated_at=NOW() FROM consumed c WHERE u.id=c.user_id RETURNING u.id`, [hash(parsed.data.token), passwordHash]);
     if (!updated.rows.length) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Solicita otro.' });
-    await pool!.query("DELETE FROM email_tokens WHERE user_id=$1 AND purpose='reset'", [updated.rows[0].id]);
     await pool!.query('DELETE FROM user_sessions WHERE user_id=$1', [updated.rows[0].id]);
+    await pool!.query("DELETE FROM email_tokens WHERE user_id=$1 AND purpose='reset'", [updated.rows[0].id]);
     res.json({ message: 'Contraseña actualizada. Ya puedes iniciar sesión.' });
   } catch { res.status(500).json({ error: 'No se pudo actualizar la contraseña.' }); }
 });
@@ -395,7 +438,8 @@ app.get('/api/auth/me', requireUser, async (_req, res) => {
     if (!rows.length) return res.status(401).json({ error: 'La cuenta no está disponible.' });
     await schemaReady;
     const row = rows[0]; const entitled = ['active', 'trialing'].includes(row.subscription_status); const limits: Record<string, number> = { free: 3, pro: 30, business: 150 };
-    res.json({ user: publicUser(row), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 3 } });
+    const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+    res.json({ user: publicUser(row), isAdmin: adminEmails.includes(String(row.email).toLowerCase()), plan: entitled ? row.plan : 'free', subscription: { status: row.subscription_status, renewsAt: row.current_period_end, cancelAtPeriodEnd: row.cancel_at_period_end }, usage: { used: row.used, limit: limits[entitled ? row.plan : 'free'] || 3 } });
   } catch { res.status(500).json({ error: 'No se pudo cargar la cuenta.' }); }
 });
 app.get('/api/auth/google/start', async (_req, res) => {
@@ -454,19 +498,24 @@ app.delete('/api/account', requireUser, async (_req, res) => {
   try {
     const subscription = (await pool!.query('SELECT stripe_subscription_id FROM subscriptions WHERE user_id=$1', [userId])).rows[0]?.stripe_subscription_id;
     if (subscription && process.env.STRIPE_SECRET_KEY) {
+      if (!process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'La cuenta tiene una suscripción activa y Stripe no está configurado. Contacta con soporte antes de eliminarla.' });
       const result = await stripeRequest(process.env.STRIPE_SECRET_KEY, `/subscriptions/${subscription}`, 'DELETE').catch(() => null);
       if (!result) return res.status(502).json({ error: 'No se pudo cancelar la suscripción. Adminístrala en facturación antes de eliminar la cuenta.' });
     }
     const stripeCustomer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [userId])).rows[0]?.stripe_customer_id;
     if (stripeCustomer && process.env.STRIPE_SECRET_KEY) {
-      await stripeRequest(process.env.STRIPE_SECRET_KEY, `/customers/${stripeCustomer}`, 'DELETE').catch(() => undefined);
+      const deleted = await stripeRequest(process.env.STRIPE_SECRET_KEY, `/customers/${stripeCustomer}`, 'DELETE').catch(() => null);
+      if (!deleted) return res.status(502).json({ error: 'No se pudo eliminar el cliente de facturación. La cuenta y sus datos siguen intactos; inténtalo de nuevo o contacta con soporte.' });
     }
     const integration = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
     if (integration) {
       try {
         const refreshToken = decryptRefreshToken(integration.refresh_token_ciphertext);
-        await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }) }).catch(() => undefined);
-      } catch { console.error('Google token revocation skipped because decryption failed'); }
+        const revoked = await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }), signal: AbortSignal.timeout(8_000) }).catch(() => null);
+        if (!revoked?.ok) return res.status(502).json({ error: 'Google no confirmó la revocación. La cuenta y sus datos siguen intactos; revoca el acceso en Google e inténtalo de nuevo.' });
+      } catch {
+        return res.status(502).json({ error: 'No se pudo descifrar la autorización de Google. Contacta con soporte antes de eliminar la cuenta.' });
+      }
     }
     await pool!.query('DELETE FROM users WHERE id=$1', [userId]); res.clearCookie('session', { path: '/' }); res.status(204).end();
   } catch { res.status(500).json({ error: 'No se pudo eliminar la cuenta. Contacta al soporte.' }); }
@@ -475,7 +524,7 @@ app.get('/api/account/export', requireUser, async (_req, res) => {
   const userId = (res.locals.user as { sub: string }).sub;
   try {
     const [user, reports, businesses, authorizedBusinessData] = await Promise.all([
-      pool!.query('SELECT id,email,name,created_at FROM users WHERE id=$1', [userId]),
+      pool!.query('SELECT id,email,name,company_name,email_verified,created_at FROM users WHERE id=$1', [userId]),
       pool!.query('SELECT id,status,payload,source_status,created_at,completed_at FROM reports WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
       pool!.query('SELECT id,name,website,sector,country,goal,created_at FROM businesses WHERE user_id=$1 ORDER BY created_at DESC', [userId]),
       pool!.query('SELECT kind,payload,source,retrieved_at FROM authorized_business_data WHERE user_id=$1 ORDER BY retrieved_at DESC', [userId]),
@@ -534,7 +583,7 @@ app.post('/api/analyze/module', async (req, res) => {
     url: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)),
     module: z.enum(['01','02','03','04','05','06','07','08','09','10','11','12']),
     lang: z.enum(['es','de','en']).optional().default('es'),
-    financialPayload: z.record(z.string(), z.unknown()).optional(),
+    financialPayload: financialPayloadSchema.optional(),
     competitorUrl: z.string().url().max(2048).refine((value) => /^https:\/\//.test(value)).optional(),
     placeName: z.string().trim().max(160).optional(),
     placeLocation: z.string().trim().max(160).optional(),
@@ -544,18 +593,22 @@ app.post('/api/analyze/module', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'URL HTTPS o parámetros de módulo no válidos.' });
   try {
     const full = await analyzeUrl(parsed.data.url, req);
+    if (parsed.data.module === '05' && parsed.data.competitorUrl && new URL(parsed.data.url).origin === new URL(parsed.data.competitorUrl).origin) {
+      return res.status(400).json({ error: 'El sitio principal y el competidor deben pertenecer a dominios distintos.' });
+    }
     const config = MODULE_CATEGORIES[parsed.data.module];
 
-    // Check optional authenticated user for saved financial data / Google integrations
-    let userFinancialData: Record<string, any> | null = parsed.data.financialPayload || null;
-    const token = req.cookies?.session;
-    if (!userFinancialData && token && pool) {
-      try {
-        const user = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string };
-        const saved = await pool.query("SELECT payload FROM authorized_business_data WHERE user_id=$1 AND kind='financial'", [user.sub]);
-        if (saved.rows[0]?.payload) userFinancialData = saved.rows[0].payload;
-      } catch {
-        // Ignore invalid/expired cookie on public module endpoint
+    // Financial figures are accepted only from an active, verified account session.
+    let userFinancialData: Record<string, any> | null = null;
+    if (parsed.data.module === '07') {
+      const userId = res.locals.analysisUser as string | undefined;
+      if (!userId) return res.status(401).json({ error: 'Inicia sesión para analizar tus datos financieros autorizados.' });
+      if (parsed.data.financialPayload) {
+        userFinancialData = parsed.data.financialPayload;
+        await pool!.query(`INSERT INTO authorized_business_data(user_id,kind,payload,source,retrieved_at) VALUES($1,'financial',$2::jsonb,'Datos aportados en este análisis',NOW()) ON CONFLICT(user_id,kind) DO UPDATE SET payload=EXCLUDED.payload,source=EXCLUDED.source,retrieved_at=NOW()`, [userId, JSON.stringify(userFinancialData)]);
+      } else {
+        const saved = await pool!.query("SELECT payload FROM authorized_business_data WHERE user_id=$1 AND kind='financial'", [userId]);
+        if (saved.rows[0]?.payload) userFinancialData = financialPayloadSchema.parse(saved.rows[0].payload);
       }
     }
 
@@ -572,7 +625,7 @@ app.post('/api/analyze/module', async (req, res) => {
       }
     }
 
-    // Module 05: Real side-by-side Competitor comparison if competitorUrl is provided
+    // Module 05: compare equivalent observable signals without treating missing samples as absence.
     if (parsed.data.module === '05' && parsed.data.competitorUrl) {
       const comp = await analyzeUrl(parsed.data.competitorUrl, req);
       const comparisonFindings = [
@@ -580,33 +633,38 @@ app.post('/api/analyze/module', async (req, res) => {
           id: 'comp-overall',
           category: 'Comparativa',
           title: `Puntuación global: ${full.company} (${full.score}/100) vs ${comp.company} (${comp.score}/100)`,
-          status: full.score >= comp.score ? 'found' : 'missing',
-          detail: full.score >= comp.score
-            ? `Tu web supera al competidor por ${full.score - comp.score} puntos en cobertura técnica observable.`
-            : `El competidor te supera por ${comp.score - full.score} puntos. Revisa las brechas detectadas abajo.`,
+          status: full.score === comp.score ? 'found' : 'missing',
+          classification: 'observed_signal',
+          detail: full.score === comp.score
+            ? 'Los dos sitios obtuvieron puntuaciones iguales en la muestra técnica consultada.'
+            : `Diferencia observada de ${Math.abs(full.score - comp.score)} puntos en la cobertura técnica muestreada; no mide desempeño comercial.`,},{
           evidence: `${parsed.data.url} (${full.score}/100) vs ${parsed.data.competitorUrl} (${comp.score}/100)`,
           recommendation: full.score < comp.score ? `Prioriza cerrar las señales que ${comp.company} ya tiene implementadas.` : 'Mantén la ventaja técnica y refuerza conversión y reseñas.',
           url: parsed.data.url,
         },
         ...full.findings.slice(0, 12).map((mine: any, idx: number) => {
-          const theirs = comp.findings.find((c: any) => c.title === mine.title);
+          const theirs = comp.findings.find((finding: any) => finding.title === mine.title);
           const iHave = mine.status === 'found';
           const theyHave = theirs?.status === 'found';
+          const comparable = Boolean(theirs);
           return {
             id: `comp-diff-${idx}`,
             category: mine.category || 'Comparativa',
             title: mine.title,
-            status: (iHave && !theyHave) || (iHave && theyHave) ? 'found' : 'missing',
-            detail: iHave === theyHave
-              ? (iHave ? `Ambos (${full.company} y ${comp.company}) cumplen esta señal.` : `Ninguno de los dos tiene esta señal: oportunidad de diferenciación rápida.`)
-              : (iHave ? `Ventaja tuya: ${full.company} lo tiene y ${comp.company} no.` : `Desventaja: ${comp.company} ya lo tiene implementado y ${full.company} no.`),
-            evidence: `${full.company}: ${iHave ? 'Sí' : 'No'} · ${comp.company}: ${theyHave ? 'Sí' : 'No'}`,
-            recommendation: !iHave && theyHave ? mine.recommendation : 'Refuerza este punto frente a la competencia.',
+            status: !comparable ? 'limited' : iHave === theyHave ? 'found' : 'missing',
+            detail: !comparable
+              ? `No se encontró una señal equivalente en la muestra de ${comp.company}; no puede inferirse que esté ausente.`
+              : iHave === theyHave
+                ? (iHave ? 'La señal se detectó en ambos sitios consultados.' : 'La señal no se detectó en las páginas consultadas de ninguno de los sitios.')
+                : (iHave ? `La señal se detectó en ${full.company}, pero no en las páginas consultadas de ${comp.company}.` : `La señal se detectó en ${comp.company}, pero no en las páginas consultadas de ${full.company}.`),
+            evidence: `${full.company}: ${iHave ? 'Detectada' : 'No detectada'} · ${comp.company}: ${comparable ? (theyHave ? 'Detectada' : 'No detectada') : 'Sin señal comparable'}`,
+            recommendation: comparable && !iHave && theyHave ? mine.recommendation : 'Revisa manualmente esta señal en ambos sitios antes de priorizar cambios.',
             url: parsed.data.url,
           };
         }),
       ];
-      const compScore = Math.round((comparisonFindings.filter((f: any) => f.status === 'found').length / comparisonFindings.length) * 100);
+      const comparableFindings = comparisonFindings.filter((finding: any) => finding.status !== 'limited');
+      const compScore = comparableFindings.length ? Math.round((comparableFindings.filter((finding: any) => finding.status === 'found').length / comparableFindings.length) * 100) : 0;
       return res.json({
         ...full,
         score: compScore,
@@ -629,9 +687,9 @@ app.post('/api/analyze/module', async (req, res) => {
     }
 
     // Module 09: Growth Scenarios Simulator with optional monthlyVisitors & avgTicket
-    if (parsed.data.module === '09' && (parsed.data.monthlyVisitors || parsed.data.avgTicket)) {
-      const visitors = parsed.data.monthlyVisitors || 1000;
-      const ticket = parsed.data.avgTicket || 100;
+    if (parsed.data.module === '09' && (parsed.data.monthlyVisitors !== undefined || parsed.data.avgTicket !== undefined)) {
+      const visitors = parsed.data.monthlyVisitors ?? 1000;
+      const ticket = parsed.data.avgTicket ?? 100;
       const missingConversion = full.findings.filter((f: any) => f.category === 'Conversión' && f.status === 'missing').length;
       const conservativeLeads = Math.round(visitors * 0.015);
       const baseLeads = Math.round(visitors * 0.025);
@@ -737,6 +795,7 @@ app.post('/api/analyze/module', async (req, res) => {
       return res.json({
         ...full,
         score: readinessScore,
+        aiPowered: false,
         executive: {
           headline: 'Evaluación de preparación para Asistente de Voz e IA conversacional.',
           categories: [{ name: 'Conversión y Voz', score: readinessScore, found: contactFound, total: 4 }],
@@ -746,19 +805,21 @@ app.post('/api/analyze/module', async (req, res) => {
         },
         findings: full.findings.filter((f: any) => f.category === 'Conversión' || f.category === 'Acciones'),
         coverage: 'Módulo 12: evaluación de canales de contacto y asistente conversacional web.',
-        limitations: [...full.limitations, 'La telefonía SIP entrante/saliente requiere proveedor externo; el asistente web/voz por navegador está activo.'],
+        limitations: [...full.limitations, 'Este resultado solo inspecciona canales de contacto detectables en HTML. El asistente web no presta servicio de telefonía; las llamadas requieren un proveedor externo.']
       });
     }
 
     let findings = config.categories ? full.findings.filter((finding: any) => config.categories!.includes(finding.category)) : full.findings;
     if (parsed.data.module === '09') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 12);
     if (parsed.data.module === '10') findings = findings.filter((finding: any) => finding.status === 'missing').slice(0, 8);
-    const score = findings.length ? Math.round(findings.filter((finding: any) => finding.status === 'found').length / findings.length * 100) : 0;
+    const verifiedFindings = findings.filter((finding: any) => finding.status !== 'limited');
+    const score = verifiedFindings.length ? Math.round(verifiedFindings.filter((finding: any) => finding.status === 'found').length / verifiedFindings.length * 100) : 0;
     const grouped: Record<string, { found: number; total: number }> = {};
-    for (const finding of findings) { const name = finding.category || 'General'; grouped[name] ||= { found: 0, total: 0 }; grouped[name].total++; if (finding.status === 'found') grouped[name].found++; }
+    for (const finding of verifiedFindings) { const name = finding.category || 'General'; grouped[name] ||= { found: 0, total: 0 }; grouped[name].total++; if (finding.status === 'found') grouped[name].found++; }
     const categories = Object.entries(grouped).map(([name, value]) => ({ name, score: Math.round(value.found / value.total * 100), found: value.found, total: value.total })).sort((a, b) => a.score - b.score);
     const priorities = findings.filter((finding: any) => finding.status === 'missing').slice(0, 6).map((finding: any, index: number) => ({ rank: index + 1, title: finding.title, recommendation: finding.recommendation, category: finding.category }));
-    res.json({ ...full, score, findings, executive: { headline: `${config.title}. Resultado específico del módulo ${parsed.data.module}.`, categories, priorities, opportunities: priorities.map((priority: any) => ({ category: priority.category, score: 0, message: priority.recommendation })), evidenceLevel: 'Public HTML / module-filtered evidence' }, coverage: `Módulo ${parsed.data.module}: ${findings.length} señales relacionadas de hasta 5 páginas públicas.` });
+    const limitations = [...full.limitations, `El módulo ${parsed.data.module} solo filtra señales públicas muestreadas; no evalúa integralmente esta área empresarial.`];
+    res.json({ ...full, score, findings, limitations, executive: { headline: `${config.title}. Revisión limitada a evidencia observable del módulo ${parsed.data.module}.`, categories, priorities, opportunities: priorities.map((priority: any) => ({ category: priority.category, score: 0, message: priority.recommendation })), evidenceLevel: 'Public HTML / module-filtered evidence' }, coverage: `Módulo ${parsed.data.module}: ${findings.length} señales relacionadas de hasta 5 páginas públicas.` });
   } catch (error) { res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo ejecutar el módulo.' }); }
 });
 
@@ -777,6 +838,12 @@ app.post('/api/ai/chat', async (req, res) => {
     }).nullable().optional(),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Mensaje no válido.' });
+  if (parsed.data.report?.url) {
+    try {
+      const reportUrl = new URL(parsed.data.report.url);
+      if (reportUrl.protocol !== 'https:') return res.status(400).json({ error: 'La URL del informe debe ser HTTPS.' });
+    } catch { return res.status(400).json({ error: 'La URL del informe no es válida.' }); }
+  }
   const result = await chatWithGeminiAssistant({
     message: parsed.data.message,
     lang: parsed.data.lang,
@@ -803,20 +870,11 @@ app.post('/api/leads/consultation', async (req, res) => {
   if (!pool && !(process.env.RESEND_API_KEY && process.env.CONSULTATION_TO_EMAIL)) {
     return res.status(503).json({ error: 'El formulario de contacto no tiene un canal de almacenamiento o notificación configurado.' });
   }
+  if (!process.env.RESEND_API_KEY || !process.env.CONSULTATION_TO_EMAIL) {
+    return res.status(503).json({ error: 'El envío de consultas no está configurado. Inténtalo más tarde.' });
+  }
   try {
     if (pool) {
-      await pool.query(`CREATE TABLE IF NOT EXISTS consultation_requests (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        name TEXT NOT NULL,
-        email TEXT NOT NULL,
-        phone TEXT,
-        company TEXT,
-        website TEXT,
-        score INTEGER,
-        selected_improvements JSONB NOT NULL DEFAULT '[]'::jsonb,
-        notes TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )`);
       await pool.query(
         `INSERT INTO consultation_requests(name,email,phone,company,website,score,selected_improvements,notes)
          VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
@@ -834,7 +892,7 @@ app.post('/api/leads/consultation', async (req, res) => {
          <p><strong>Web:</strong> ${escapeHtml(lead.website || '-')} · <strong>Score:</strong> ${lead.score}/100</p>
          <p><strong>Mejoras seleccionadas:</strong> ${escapeHtml(lead.selectedImprovements.join(', ') || 'General')}</p>
          <p><strong>Notas:</strong> ${escapeHtml(lead.notes || '-')}</p>`
-      ).catch(() => undefined);
+      );
     }
     res.status(201).json({ ok: true });
   } catch {
@@ -842,7 +900,7 @@ app.post('/api/leads/consultation', async (req, res) => {
   }
 });
 app.post('/api/analyze', async (req, res) => {
-  if (pool && !(await distributedLimit(req, res, 'analyze', 8, 60))) return;
+  if (!(await distributedLimit(req, res, 'analyze', 8, 60))) return;
   const token = req.cookies?.session;
   if (token) {
     try { const user = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string }; const active = await pool?.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [user.sid, user.sub]); if (!active?.rows.length) throw Object.assign(new Error('Revoked session'), { name: 'JsonWebTokenError' }); if (!ready(res) || !(await enforceAnalysisQuota(user.sub, res))) return; res.locals.analysisUser = user.sub; }
@@ -923,12 +981,12 @@ app.post('/api/analyze', async (req, res) => {
           opportunities: aiResult.priorities.map((p) => ({ category: p.category, score: 0, message: p.recommendation })),
           evidenceLevel: aiResult.evidenceLevel,
         },
-        coverage: `Diagnóstico 360° (${aiResult.model}${placesData?.length ? ' + Google Places' : ''}): ${aiResult.findings.length} hallazgos analizados.`,
-        limitations: aiResult.limitations,
+        coverage: `Informe ejecutivo: ${aiResult.findings.length} hallazgos IA anclados a señales públicas muestreadas.`,
+        limitations: [...aiResult.limitations, 'No es una auditoría 360° del negocio; la puntuación corresponde solo a las señales incluidas y la salida generativa puede ser inexacta.'],
       });
       return;
     }
-    res.json({ ...full, places: placesData });
+    res.json({ ...full, aiPowered: false, places: placesData, limitations: [...full.limitations, 'No se generó síntesis de Gemini en esta solicitud; el resultado contiene solo señales públicas observadas.'] });
   } catch (error) {
     res.status((error as any)?.status || 502).json({ error: (error as Error).message || 'No se pudo analizar la página.' });
   }
@@ -1000,6 +1058,7 @@ app.post('/api/billing/checkout', requireUser, async (req, res) => {
 });
 app.post('/api/billing/portal', requireUser, async (_req, res) => {
   const user = res.locals.user as { sub: string };
+  if (!process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: 'La facturación no está configurada.' });
   try {
     const customer = (await pool!.query('SELECT stripe_customer_id FROM billing_customers WHERE user_id=$1', [user.sub])).rows[0]?.stripe_customer_id;
     if (!customer) return res.status(404).json({ error: 'Todavía no hay una suscripción para administrar.' });
@@ -1016,13 +1075,26 @@ app.post('/api/providers/places/search', async (req, res) => {
   const parsed = z.object({ name: z.string().trim().min(2).max(160), location: z.string().trim().min(2).max(160) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Indica el nombre del negocio y la ciudad o el país.' });
   if (!process.env.GOOGLE_PLACES_API_KEY) return res.status(503).json({ error: 'La búsqueda pública necesita una clave de Google Places API (New).' });
+  const token = req.cookies?.session;
+  if (token) {
+    try {
+      const session = jwt.verify(token, sessionSecret, { issuer: 'business-x-ray', audience: 'business-x-ray-web' }) as { sub: string; sid: string };
+      const active = await pool?.query('SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND u.email_verified=TRUE', [session.sid, session.sub]);
+      if (active?.rows.length) {
+        const paid = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [session.sub]);
+        if (!paid.rows.length) return res.status(403).json({ error: 'Google Places forma parte de los planes Pro y Business.' });
+      }
+    } catch (error) {
+      if ((error as Error).name !== 'JsonWebTokenError' && (error as Error).name !== 'TokenExpiredError') return res.status(503).json({ error: 'No se pudo comprobar el plan para esta búsqueda.' });
+    }
+  }
   if (!(await distributedLimit(req, res, 'places', 10, 60))) return;
   try {
     const places = await searchGooglePlaces(parsed.data.name, parsed.data.location!, process.env.GOOGLE_PLACES_API_KEY); res.json({ provider: 'Google Places API (New)', retrievedAt: new Date().toISOString(), places });
   } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'No se pudo consultar Google Places.' }); }
 });
 
-app.get('/api/integrations/google/start', requireUser, (_req, res) => {
+app.get('/api/integrations/google/start', requireUser, requirePaidPlan, (_req, res) => {
   if (!process.env.TOKEN_ENCRYPTION_KEY) return res.status(503).json({ error: 'El cifrado seguro de tokens de Google no está configurado.' });
   try {
     const oauth = createGoogleOAuthClient(); const state = randomBytes(32).toString('base64url');
@@ -1035,7 +1107,10 @@ app.get('/api/integrations/google/callback', requireUser, async (req, res) => {
     const state = String(req.query.state || ''); const code = String(req.query.code || '');
     if (!code || !state || state !== req.cookies?.google_oauth_state) return res.status(400).send('No se pudo verificar la autorización de Google.');
     res.clearCookie('google_oauth_state', { path: '/api/integrations/google' });
-    const userId = (res.locals.user as { sub: string }).sub; const oauth = createGoogleOAuthClient(); const { tokens } = await oauth.getToken(code);
+    const userId = (res.locals.user as { sub: string }).sub;
+    const { rows: planRows } = await pool!.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND plan IN ('pro','business') AND status IN ('active','trialing')", [userId]);
+    if (!planRows.length) return res.status(403).send('Se requiere una suscripción Pro o Business activa.');
+    const oauth = createGoogleOAuthClient(); const { tokens } = await oauth.getToken(code);
     const old = (await pool!.query("SELECT refresh_token_ciphertext FROM integrations WHERE user_id=$1 AND provider='google'", [userId])).rows[0];
     const refresh = tokens.refresh_token || (old ? decryptRefreshToken(old.refresh_token_ciphertext) : null);
     if (!refresh) return res.redirect(`${APP_URL}/?google=reauthorize`);
@@ -1080,6 +1155,11 @@ app.get('/api/integrations/google/gsc/sites', requireUser, requirePaidPlan, asyn
 app.post('/api/integrations/google/gsc/query', requireUser, requirePaidPlan, async (req, res) => {
   const parsed = z.object({ siteUrl: z.string().max(500).refine((value) => value.startsWith('sc-domain:') || /^https:\/\//.test(value)), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date'])).max(2).default(['query']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad, rango de fechas y dimensiones no válidos.' });
+  const startDate = new Date(`${parsed.data.startDate}T00:00:00Z`);
+  const endDate = new Date(`${parsed.data.endDate}T00:00:00Z`);
+  if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) || startDate.toISOString().slice(0, 10) !== parsed.data.startDate || endDate.toISOString().slice(0, 10) !== parsed.data.endDate || startDate > endDate || (endDate.getTime() - startDate.getTime()) / 86_400_000 > 500) return res.status(400).json({ error: 'El intervalo de Search Console debe ser válido y no superar 500 días.' });
+  if (parsed.data.siteUrl.startsWith('sc-domain:') && !/^sc-domain:[A-Za-z0-9.-]+$/.test(parsed.data.siteUrl)) return res.status(400).json({ error: 'El identificador de dominio de Search Console no es válido.' });
+  if (parsed.data.siteUrl.startsWith('https://')) { try { const siteUrl = new URL(parsed.data.siteUrl); if (siteUrl.username || siteUrl.password) return res.status(400).json({ error: 'La propiedad HTTPS no es válida.' }); } catch { return res.status(400).json({ error: 'La propiedad HTTPS no es válida.' }); } }
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const { siteUrl, ...body } = parsed.data; const result = await google.searchconsole({ version: 'v1', auth: oauth }).searchanalytics.query({ siteUrl, requestBody: body }); res.json({ rows: result.data.rows || [], retrievedAt: new Date().toISOString(), source: 'Google Search Console' }); }
   catch { res.status(502).json({ error: 'No se pudieron consultar los datos de Search Console.' }); }
 });
@@ -1090,6 +1170,8 @@ app.get('/api/integrations/google/ga/accounts', requireUser, requirePaidPlan, as
 app.post('/api/integrations/google/ga/report', requireUser, requirePaidPlan, async (req, res) => {
   const parsed = z.object({ propertyId: z.string().regex(/^properties\/\d+$/), startDate: z.string().max(30), endDate: z.string().max(30), dimensions: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).max(4).default(['date']), metrics: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,60}$/)).min(1).max(5).default(['activeUsers']) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Propiedad y periodo de Analytics no válidos.' });
+  const datePattern = /^(\\d{4}-\\d{2}-\\d{2}|today|yesterday|\\d+daysAgo)$/;
+  if (!datePattern.test(parsed.data.startDate) || !datePattern.test(parsed.data.endDate)) return res.status(400).json({ error: 'Las fechas de Analytics no tienen un formato admitido.' });
   try { const oauth = await getGoogleClient((res.locals.user as { sub: string }).sub); if (!oauth) return res.status(409).json({ error: 'Conecta primero una cuenta Google.' }); const result = await google.analyticsdata({ version: 'v1beta', auth: oauth }).properties.runReport({ property: parsed.data.propertyId, requestBody: { dateRanges: [{ startDate: parsed.data.startDate, endDate: parsed.data.endDate }], dimensions: parsed.data.dimensions.map((name) => ({ name })), metrics: parsed.data.metrics.map((name) => ({ name })), limit: '1000' } }); res.json({ report: result.data, retrievedAt: new Date().toISOString(), source: 'Google Analytics 4' }); }
   catch { res.status(502).json({ error: 'No se pudo consultar Google Analytics.' }); }
 });

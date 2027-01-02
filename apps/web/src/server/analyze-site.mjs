@@ -14,17 +14,19 @@ function ipv4Private(ip) {
   const p = ip.split('.').map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
   const [a, b, c] = p;
-  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 0 && c === 113);
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113);
 }
 function publicAddress(ip) {
   if (net.isIPv4(ip)) return !ipv4Private(ip);
   if (!net.isIPv6(ip)) return false;
   const value = ip.toLowerCase().split('%')[0];
   if (value.startsWith('::ffff:')) return publicAddress(value.slice(7));
+  if (value === '::' || value === '::1' || value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') || value.startsWith('fea') || value.startsWith('feb')) return false;
   // Only global-unicast IPv6. Exclude documentation, benchmarking and special-purpose prefixes.
   if (!/^[23]/.test(value) || value.startsWith('2001:db8:') || value.startsWith('2001:2:') || value.startsWith('2001:10:') || value.startsWith('2002:') || value.startsWith('3fff:')) return false;
   return true;
 }
+export function isPublicAddress(ip) { return publicAddress(ip); }
 function rateLimit(req) {
   const key = String(req.ip || req.socket?.remoteAddress || 'local');
   const now = Date.now(); const prior = hits.get(key) || [];
@@ -256,12 +258,7 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const target = safeUrl(input);
   const deadline = Date.now() + 24_000;
   const pageResults = [];
-  let homeHtml = await requestHtml(target, 0, deadline);
-  const initialVisibleText = text(cleanHtml(homeHtml));
-  if (initialVisibleText.length < 500 || !/<h1\b/i.test(homeHtml)) {
-    const rendered = await renderPublicPage(target, deadline);
-    if (rendered) homeHtml = rendered;
-  }
+  const homeHtml = await requestHtml(target, 0, deadline);
   const home = extract(homeHtml, target.toString());
   pageResults.push({ url: target.toString(), company: home.company, score: home.score, findings: home.findings });
 
@@ -303,7 +300,6 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   }
 
   const findings = [...findingsById.values()];
-  const score = findings.length ? Math.round(findings.filter((finding) => finding.status === 'found').length / findings.length * 100) : 0;
   const company = pageResults.length ? pageResults[0].company || target.hostname : target.hostname;
   const origin = `${target.protocol}//${target.hostname}`;
   const [robotsHtml, sitemapHtml, pageSpeed] = await Promise.all([
@@ -316,30 +312,34 @@ export async function analyzeUrl(input, request = { headers: {}, socket: {} }) {
   const sitemapUrls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gi)].map((match) => decode(match[1].trim())).filter(Boolean).slice(0, 100);
   const sitemapPresent = sitemapUrls.length > 0;
   const robotsPresent = robots !== 'No se pudo verificar robots.txt';
-  const sitemapFinding = { id: 'source-sitemap', title: 'Sitemap XML', category: 'Descubrimiento', status: sitemapPresent ? 'found' : 'missing', detail: sitemapPresent ? `Se encontraron ${sitemapUrls.length} URL(s) declaradas en el sitemap público.` : 'No se pudo verificar un sitemap XML público.', evidence: sitemapPresent ? sitemapUrls.slice(0, 5).join(' · ') : 'Sin evidencia pública disponible.', recommendation: 'Publica un sitemap actualizado y enlázalo desde robots.txt.', url: `${origin}/sitemap.xml` };
-  const robotsFinding = { id: 'source-robots', title: 'robots.txt', category: 'Descubrimiento', status: robotsPresent ? 'found' : 'missing', detail: robotsPresent ? 'robots.txt respondió públicamente.' : 'No se pudo verificar robots.txt.', evidence: robotsPresent ? robots.slice(0, 800) : 'Sin evidencia pública disponible.', recommendation: 'Controla indexación y rutas sensibles desde robots.txt, sin bloquear recursos necesarios.', url: `${origin}/robots.txt` };
+  const sitemapFinding = { id: 'source-sitemap', title: 'Sitemap XML', category: 'Descubrimiento', status: sitemapHtml == null ? 'limited' : sitemapPresent ? 'found' : 'missing', detail: sitemapHtml == null ? 'No se pudo consultar sitemap.xml; su estado es desconocido.' : sitemapPresent ? `Se encontraron ${sitemapUrls.length} URL(s) declaradas en el sitemap público.` : 'El sitemap respondió, pero no se encontraron etiquetas <loc> en la respuesta consultada.', evidence: sitemapPresent ? sitemapUrls.slice(0, 5).join(' · ') : sitemapHtml == null ? 'Sin respuesta verificable.' : 'Respuesta XML consultada sin URL detectables.', recommendation: 'Publica un sitemap actualizado y enlázalo desde robots.txt.', url: `${origin}/sitemap.xml` };
+  const robotsFinding = { id: 'source-robots', title: 'robots.txt', category: 'Descubrimiento', status: !robotsPresent ? 'limited' : 'found', detail: robotsPresent ? 'robots.txt respondió públicamente; esto no valida sus reglas ni su cobertura.' : 'No se pudo consultar robots.txt; su estado es desconocido.', evidence: robotsPresent ? robots.slice(0, 800) : 'Sin respuesta verificable.', recommendation: 'Controla indexación y rutas sensibles desde robots.txt, sin bloquear recursos necesarios.', url: `${origin}/robots.txt` };
   findings.push(sitemapFinding, robotsFinding);
   if (pageSpeed) {
-    const pageSpeedFindings = [
-      { id: 'pagespeed-performance', title: 'PageSpeed performance', category: 'Rendimiento', status: pageSpeed.performance != null ? 'found' : 'missing', detail: pageSpeed.performance == null ? 'No se pudo obtener performance.' : `Puntuación Lighthouse: ${pageSpeed.performance}/100`, evidence: pageSpeed.performance == null ? 'Sin evidencia externa' : `${pageSpeed.performance}/100`, recommendation: 'Optimiza LCP, CLS e INP según los datos Lighthouse.', url: origin },
-      { id: 'pagespeed-seo', title: 'PageSpeed SEO', category: 'SEO técnico', status: pageSpeed.seo != null ? 'found' : 'missing', detail: pageSpeed.seo == null ? 'No se pudo obtener SEO.' : `Puntuación Lighthouse SEO: ${pageSpeed.seo}/100`, evidence: pageSpeed.seo == null ? 'Sin evidencia externa' : `${pageSpeed.seo}/100`, recommendation: 'Corrige los diagnósticos SEO que PageSpeed marque como alto impacto.', url: origin },
-      { id: 'pagespeed-core-web-vitals', title: 'Core Web Vitals', category: 'Rendimiento', status: pageSpeed.lcp || pageSpeed.cls || pageSpeed.inp ? 'found' : 'missing', detail: 'Métricas públicas agregadas por Google PageSpeed.', evidence: [pageSpeed.lcp ? `LCP ${pageSpeed.lcp}` : null, pageSpeed.cls ? `CLS ${pageSpeed.cls}` : null, pageSpeed.inp ? `INP ${pageSpeed.inp}` : null].filter(Boolean).join(' · ') || 'Sin métricas disponibles', recommendation: 'Reduce carga visual, desplazamientos y latencia de interacción.', url: origin }
-    ];
-    findings.push(...pageSpeedFindings);
+    findings.push(
+      { id: 'pagespeed-performance', title: 'PageSpeed performance', category: 'Rendimiento', status: pageSpeed.performance == null ? 'limited' : 'found', detail: pageSpeed.performance == null ? 'PageSpeed no devolvió puntuación de rendimiento.' : `Puntuación Lighthouse: ${pageSpeed.performance}/100`, evidence: pageSpeed.performance == null ? 'Métrica no disponible en la respuesta.' : `${pageSpeed.performance}/100`, recommendation: 'Optimiza LCP, CLS e INP según los datos Lighthouse.', url: origin },
+      { id: 'pagespeed-seo', title: 'PageSpeed SEO', category: 'SEO técnico', status: pageSpeed.seo == null ? 'limited' : 'found', detail: pageSpeed.seo == null ? 'PageSpeed no devolvió puntuación SEO.' : `Puntuación Lighthouse SEO: ${pageSpeed.seo}/100`, evidence: pageSpeed.seo == null ? 'Métrica no disponible en la respuesta.' : `${pageSpeed.seo}/100`, recommendation: 'Corrige diagnósticos SEO Lighthouse aplicables.', url: origin },
+      { id: 'pagespeed-core-web-vitals', title: 'Core Web Vitals', category: 'Rendimiento', status: pageSpeed.lcp || pageSpeed.cls || pageSpeed.inp ? 'found' : 'limited', detail: 'Métricas Lighthouse de laboratorio; no equivalen necesariamente a datos de campo.', evidence: [pageSpeed.lcp ? `LCP ${pageSpeed.lcp}` : null, pageSpeed.cls ? `CLS ${pageSpeed.cls}` : null, pageSpeed.inp ? `INP ${pageSpeed.inp}` : null].filter(Boolean).join(' · ') || 'Sin métricas disponibles', recommendation: 'Reduce carga visual, desplazamientos y latencia de interacción.', url: origin }
+    );
+  } else {
+    findings.push({ id: 'pagespeed-unavailable', title: 'PageSpeed Insights', category: 'Rendimiento', status: 'limited', detail: 'No se obtuvo respuesta de PageSpeed; el rendimiento no está evaluado.', evidence: 'Proveedor externo no disponible en esta consulta.', recommendation: 'Vuelve a intentar PageSpeed o mide el rendimiento en un entorno autorizado.', url: origin });
   }
   const categoryScores = {};
   for (const finding of findings) {
+    if (finding.status === 'limited') continue;
     const category = finding.category || 'General';
     categoryScores[category] ||= { found: 0, total: 0 };
     categoryScores[category].total += 1;
     if (finding.status === 'found') categoryScores[category].found += 1;
   }
-  const executiveCategories = Object.entries(categoryScores).map(([name, value]) => ({ name, score: Math.round(value.found / value.total * 100), found: value.found, total: value.total })).sort((a, b) => a.score - b.score);
+  const executiveCategories = Object.entries(categoryScores).map(([name, value]) => ({ name, score: value.total ? Math.round(value.found / value.total * 100) : 0, found: value.found, total: value.total })).sort((a, b) => a.score - b.score);
+  const confirmedFindings = findings.filter((finding) => finding.status !== 'limited');
+  const score = confirmedFindings.length ? Math.round(confirmedFindings.filter((finding) => finding.status === 'found').length / confirmedFindings.length * 100) : 0;
   const priorities = [...findings].filter((finding) => finding.status === 'missing').slice(0, 6).map((finding, index) => ({ rank: index + 1, title: finding.title, recommendation: finding.recommendation, category: finding.category }));
   const opportunities = executiveCategories.filter((category) => category.score < 80).slice(0, 5).map((category) => ({ category: category.name, score: category.score, message: `Fortalecer ${category.name.toLowerCase()} puede mejorar la calidad y conversión del diagnóstico.` }));
   const executive = { headline: score >= 80 ? 'La presencia pública tiene una base sólida con mejoras puntuales.' : score >= 55 ? 'La presencia pública es funcional, pero existen brechas comerciales y técnicas claras.' : 'La presencia pública presenta oportunidades prioritarias de mejora.' , categories: executiveCategories, priorities, opportunities, evidenceLevel: 'Public HTML / verified signals only' };
 
-  const limitations = ['No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores. Conecta fuentes autorizadas para ampliarlo.', 'La página se comprobó inicialmente por HTML y, cuando pareció incompleta, por Chromium real; puede haber datos cargados tras pagos, autenticación o consentimiento que no estén disponibles.'];
+  const limitations = ['La puntuación es la proporción de señales verificables detectadas en la muestra; no es una medida de salud o rendimiento empresarial.', 'No es un diagnóstico financiero ni una auditoría completa del negocio.', 'No se midieron ventas ni conversiones privadas; el rastreo no reemplaza Analytics.', 'No se consultaron reseñas privadas ni datos internos de competidores. Conecta fuentes autorizadas para ampliarlo.', 'El análisis usa HTML público; contenido cargado por JavaScript, autenticación o consentimiento puede no estar incluido.'];
   if (skippedPages) limitations.unshift(`${skippedPages} página(s) interna(s) no respondieron y no se incluyeron.`);
   return { id: randomUUID(), company, score, executive, findings, sources: { sitemap: sitemapPresent ? sitemapUrls : [], robots: robotsPresent, pageSpeed }, url: target.toString(), createdAt: new Date().toISOString(), coverage: `Auditoría de ${pageResults.length} página(s) HTML pública(s) del mismo dominio (máximo 5), robots, sitemap y PageSpeed cuando estén disponibles.`, limitations, pages: pageResults.map((page) => page.url) };
 }

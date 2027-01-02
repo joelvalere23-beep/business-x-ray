@@ -54,13 +54,19 @@ export type ModuleDiagnosisInput = {
 };
 
 function computeFinancialAnalysis(financialData: Record<string, any>, url: string) {
-  const revenue = Number(financialData.revenue ?? 0);
-  const costs = Number(financialData.costs ?? 0);
+  const revenue = Number(financialData.revenue);
+  const costs = Number(financialData.costs);
   const explicitMargin = financialData.margin !== undefined ? Number(financialData.margin) : null;
+  if (![revenue, costs].every(Number.isFinite) || revenue < 0 || costs < 0 || (explicitMargin !== null && (!Number.isFinite(explicitMargin) || explicitMargin < -100 || explicitMargin > 100))) {
+    throw new Error('Las cifras financieras deben ser números finitos y no negativos.');
+  }
   const computedProfit = revenue - costs;
   const marginPct = revenue > 0 ? Math.round((computedProfit / revenue) * 1000) / 10 : (explicitMargin ?? 0);
   const cash = financialData.cash !== undefined ? Number(financialData.cash) : null;
   const monthlyBurn = financialData.monthlyBurn !== undefined ? Number(financialData.monthlyBurn) : null;
+  if ((cash !== null && (!Number.isFinite(cash) || cash < 0)) || (monthlyBurn !== null && (!Number.isFinite(monthlyBurn) || monthlyBurn < 0))) {
+    throw new Error('Caja y burn mensual deben ser cifras finitas y no negativas.');
+  }
   const runwayMonths = cash !== null && monthlyBurn && monthlyBurn > 0 ? Math.round((cash / monthlyBurn) * 10) / 10 : null;
 
   const findings: EnrichedFinding[] = [
