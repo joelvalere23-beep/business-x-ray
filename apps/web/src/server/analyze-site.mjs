@@ -17,9 +17,10 @@ function ipv4Private(ip) {
   return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113);
 }
 function publicAddress(ip) {
-  if (net.isIPv4(ip)) return !ipv4Private(ip);
-  if (!net.isIPv6(ip)) return false;
-  const value = ip.toLowerCase().split('%')[0];
+  const normalized = String(ip).toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (net.isIPv4(normalized)) return !ipv4Private(normalized);
+  if (!net.isIPv6(normalized)) return false;
+  const value = normalized;
   if (value.startsWith('::ffff:')) return publicAddress(value.slice(7));
   if (value === '::' || value === '::1' || value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') || value.startsWith('fea') || value.startsWith('feb')) return false;
   // Only global-unicast IPv6. Exclude documentation, benchmarking and special-purpose prefixes.

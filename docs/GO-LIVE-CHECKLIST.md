@@ -28,6 +28,7 @@
 - [ ] Confirmar proveedores, regiones, DPA, transferencias, periodos de logs y obligaciones de conservación/borrado.
 - [ ] Verificar atribución, almacenamiento permitido, cuotas y facturación de Google Places; el código no guarda contenido de Places.
 - [ ] Revisión independiente de seguridad y abuso (SSRF, CSRF, XSS, webhooks, autorización entre cuentas), accesibilidad, respaldo/restauración y carga.
+- [ ] Definir `ADMIN_EMAILS` con cuentas autorizadas y `CONSULTATION_TO_EMAIL` verificado en Resend; ejecutar pruebas de entrega, rebote y acceso admin.
 - [ ] Preparar canal humano de soporte, tiempos de respuesta, respuesta a incidentes, alertas, monitoreo y página de estado.
 - [ ] Probar un piloto con clientes objetivo; validar si €19/€49 y los límites propuestos sostienen costes reales.
 
@@ -37,6 +38,6 @@
 2. Ejecuta `npm ci`, luego `npm run db:init` con `DATABASE_URL` de producción, y `npm run build`.
 3. Configura primero Stripe y Google en modo de prueba; usa cuentas de prueba y una URL temporal HTTPS para webhooks y callbacks.
 4. Verifica `/api/health`, registro y entrega de correo, límite de análisis, aislamiento de dos cuentas, exportación, borrado, OAuth y ciclos del webhook.
-5. Activa cobros y el registro público únicamente después de completar los bloqueadores y revisar que `services.*` informa los servicios necesarios.
+5. Configura `ADMIN_EMAILS` y `CONSULTATION_TO_EMAIL`; activa cobros y el registro público únicamente después de completar los bloqueadores y revisar que `services.*` informa los servicios necesarios.
 
 Una respuesta saludable de `/api/health` solo indica presencia y conexión técnica básica de servicios. No reemplaza una prueba de pago, correo, acceso autorizado a datos ni revisión de producción.
