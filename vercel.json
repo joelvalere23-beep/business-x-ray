@@ -6,7 +6,9 @@
     "api/analyze.js": { "maxDuration": 30 }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/server?__api_path=$1" }
+    { "source": "/api/(.*)", "destination": "/api/server?__api_path=$1" },
+    { "source": "/privacidad", "destination": "/privacidad.html" },
+    { "source": "/terminos", "destination": "/terminos.html" }
   ],
   "headers": [
     {
